@@ -4549,9 +4549,21 @@
     // EDGEONE BACKEND SYNC, STARLIGHT CHECK-IN CARD & HIDDEN ADMIN DASHBOARD
     // =======================================================================
     const IS_HTTP = location.protocol === 'http:' || location.protocol === 'https:';
-    const REMOTE_API_ORIGIN = 'https://dear-2027-mou.deno.dev';
-    const API_BASE = location.hostname.endsWith('github.io') ? REMOTE_API_ORIGIN : '';
-    const apiUrl = (p) => `${API_BASE}${p}`;
+    const SB_URL = 'https://dfsmoexydgpianxfudkd.supabase.co/rest/v1/rpc';
+    const SB_KEY = 'sb_publishable_PlxIghPWRJB30FPudXA1Rw_eStg4I_r';
+    const USE_SUPABASE = IS_HTTP && location.hostname !== '127.0.0.1' && location.hostname !== 'localhost';
+
+    async function sbRpc(fnName, params = {}, opts = {}) {
+      const resp = await fetch(`${SB_URL}/${fnName}`, {
+        method: 'POST',
+        headers: { 'apikey': SB_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+        keepalive: !!opts.keepalive,
+        cache: 'no-store',
+      });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      return resp.json();
+    }
 
     function getVisitorMeta() {
       let meta = {};
@@ -4581,8 +4593,10 @@
     // 1. Silent PV count on page open (skipped when viewing admin dashboard!)
     if (!state.adminMode) {
       saveLocalFallbackVisit();
-      if (IS_HTTP) {
-        fetch(apiUrl('/api/visit'), { method: 'POST', keepalive: true }).catch(() => {});
+      if (USE_SUPABASE) {
+        sbRpc('record_visit', {}, { keepalive: true }).catch(() => {});
+      } else if (IS_HTTP) {
+        fetch('/api/visit', { method: 'POST', keepalive: true }).catch(() => {});
       }
     }
 
@@ -4684,8 +4698,17 @@
       saveLocalFallbackRecord({ ...payload, id: `local_${Date.now()}`, time: Date.now() });
 
       // Send to EdgeOne KV backend with non-blocking 650ms fast-track so animation NEVER stalls!
-      if (IS_HTTP) {
-        const postPromise = fetch(apiUrl('/api/checkin'), {
+      if (USE_SUPABASE) {
+        const postPromise = sbRpc('submit_checkin', {
+          p_nickname: payload.nickname,
+          p_wish: payload.wish,
+          p_note: payload.note,
+          p_device: payload.device,
+          p_visitor_id: payload.visitorId,
+        }, { keepalive: true }).catch(() => {});
+        await Promise.race([postPromise, new Promise(r => setTimeout(r, 650))]);
+      } else if (IS_HTTP) {
+        const postPromise = fetch('/api/checkin', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
@@ -5005,10 +5028,15 @@
     async function refreshWishPool() {
       if (!IS_HTTP) return;
       try {
-        const resp = await fetch(apiUrl('/api/wishes'), { cache: 'no-store' });
-        if (!resp.ok) return;
-        const data = await resp.json();
-        if (data.ok) {
+        let data = null;
+        if (USE_SUPABASE) {
+          data = await sbRpc('get_public_wishes');
+        } else {
+          const resp = await fetch('/api/wishes', { cache: 'no-store' });
+          if (!resp.ok) return;
+          data = await resp.json();
+        }
+        if (data && data.ok) {
           const likesMap = data.likesMap || {};
           const merged = [];
           const seen = new Set();
@@ -5059,8 +5087,10 @@
         currentStar.likes = (currentStar.likes || 0) + 1;
         document.getElementById('wsLikesInfo').textContent = `已有 ${currentStar.likes} 位友友帮 TA 加持了好运 ✨`;
         document.getElementById('btnBlessStar').textContent = '💖 已帮TA加持好运';
-        if (IS_HTTP) {
-          fetch(apiUrl('/api/wishes'), {
+        if (USE_SUPABASE) {
+          sbRpc('like_wish', { p_id: currentStar.id }).catch(() => {});
+        } else if (IS_HTTP) {
+          fetch('/api/wishes', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ action: 'like', id: currentStar.id }),
@@ -5113,8 +5143,16 @@
       const nick = document.getElementById('qrNickname').value.trim().slice(0, 16) || state.visitorNickname || meta.nickname || '星河友友';
       const payload = { nickname: nick, wish: '', note, device: isMobile ? 'mobile' : 'desktop', visitorId: meta.visitorId };
       saveLocalFallbackRecord({ ...payload, id: `local_${Date.now()}`, time: Date.now() });
-      if (IS_HTTP) {
-        await fetch(apiUrl('/api/checkin'), {
+      if (USE_SUPABASE) {
+        await sbRpc('submit_checkin', {
+          p_nickname: payload.nickname,
+          p_wish: '',
+          p_note: payload.note,
+          p_device: payload.device,
+          p_visitor_id: payload.visitorId,
+        }, { keepalive: true }).catch(() => {});
+      } else if (IS_HTTP) {
+        await fetch('/api/checkin', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload), keepalive: true,
         }).catch(() => {});
@@ -5287,9 +5325,31 @@
 
     async function fetchAdminDashboard(key) {
       adminLoginErr.textContent = '';
+      if (USE_SUPABASE) {
+        try {
+          const data = await sbRpc('get_admin_dashboard', { p_key: key });
+          if (!data || data.status === 401 || !data.ok) {
+            adminLoginErr.textContent = data?.error || '口令不正确，请重试';
+            return false;
+          }
+          activeAdminKey = key;
+          adminUsingCloud = true;
+          adminRecords = data.records || [];
+          updateAdminStatsUI(data.stats || {});
+          adminStatusBadge.textContent = '云端数据库已实时同步';
+          adminStatusBadge.classList.remove('warn');
+          adminLoginBox.style.display = 'none';
+          adminDashboard.style.display = 'block';
+          renderAdminRecords();
+          return true;
+        } catch {
+          adminLoginErr.textContent = '无法连接云端数据库，请稍后重试';
+          return false;
+        }
+      }
       if (IS_HTTP) {
         try {
-          const resp = await fetch(apiUrl(`/api/admin?key=${encodeURIComponent(key)}`), { cache: 'no-store' });
+          const resp = await fetch(`/api/admin?key=${encodeURIComponent(key)}`, { cache: 'no-store' });
           if (resp.status === 401) {
             adminLoginErr.textContent = '口令不正确，请重试';
             return false;
@@ -5342,11 +5402,15 @@
     async function deleteAdminRecord(id) {
       if (!id) return;
       if (adminUsingCloud) {
-        await fetch(apiUrl('/api/admin'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ key: activeAdminKey, action: 'delete', id }),
-        }).catch(() => {});
+        if (USE_SUPABASE) {
+          await sbRpc('delete_admin_record', { p_key: activeAdminKey, p_id: id }).catch(() => {});
+        } else {
+          await fetch('/api/admin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ key: activeAdminKey, action: 'delete', id }),
+          }).catch(() => {});
+        }
         await fetchAdminDashboard(activeAdminKey);
       } else {
         adminRecords = adminRecords.filter(r => r.id !== id);
