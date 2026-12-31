@@ -1350,6 +1350,7 @@
     fireworkMode: false,
     midnightCelebrated: false,
     orbitBlend: 0,
+    orbitAngle: 0,
     dockOpen: false,
     panelOpen: false,
     checkinDone: RENDER_MODE,
@@ -1904,7 +1905,7 @@
       const gz = rad * Math.sin(phi) * Math.sin(theta) * 0.92;
 
       const orbAng = (i / total) * Math.PI * 2 * 3 + r3() * 0.35;
-      const orbRad = 780 + (i % 5) * 125 + r3() * 80;
+      const orbRad = 650 + (i % 5) * 90 + r3() * 55;
       const orbY = (r3() - 0.5) * 760;
 
       const slot = i < SCULPTED_SLOTS.length ? SCULPTED_SLOTS[i] : null;
@@ -4054,18 +4055,19 @@
       const w = GALAXY_WORDS[i];
       let x0 = w.gx * xStretch, y0 = w.gy * yStretch, z0 = w.gz;
       if (activeMode === 'warp') {
-        z0 = (((w.gz + t * 260 + 1100) % 2200) + 2200) % 2200 - 1100;
+        const wOff = state.autoPlay ? t * 260 : state.orbitAngle * 2400;
+        z0 = (((w.gz + wOff + 1100) % 2200) + 2200) % 2200 - 1100;
       } else if (activeMode === 'vortex') {
-        const va = t * 0.65 + w.phase + w.gy * 0.0022;
+        const va = (state.autoPlay ? t * 0.65 : state.orbitAngle * 4.2) + w.phase + w.gy * 0.0022;
         const vr = Math.hypot(x0, z0);
         x0 = Math.cos(va) * vr; z0 = Math.sin(va) * vr;
       }
 
       if (orbitBlend > 0.001) {
-        const oa = w.orbAng + t * 0.24;
+        const oa = w.orbAng + (RENDER_MODE ? t * 0.14 : state.orbitAngle);
         const ox = Math.cos(oa) * w.orbRad * xStretch;
         const oz = Math.sin(oa) * w.orbRad;
-        const oy = (w.orbY + Math.sin(t * 0.9 + w.phase) * 26) * yStretch;
+        const oy = (w.orbY + Math.sin(t * 0.55 + w.phase) * 20) * yStretch;
         const ob = easeInOutCubic(orbitBlend);
         x0 = lerp(x0, ox, ob); y0 = lerp(y0, oy, ob); z0 = lerp(z0, oz, ob);
       }
@@ -4080,8 +4082,9 @@
       let sy = proj ? proj.y : H * 0.5;
       const baseNormScale = proj ? Math.min(proj.scale / (S * zMul), 1.38) : 0.3;
       const normScale = baseNormScale * zMul;
-      const nearFade = proj ? smoothstep(260, 620, proj.dz) : 0;
-      let alpha = proj ? clamp((baseNormScale - 0.38) * 1.25, 0.16, 1.0) * nearFade : 0;
+      // Only fade if colliding right against camera lens (<220); NEVER dim front-facing words in main view!
+      const nearFade = proj ? smoothstep(220, 360, proj.dz) : 0;
+      let alpha = proj ? clamp(0.42 + (baseNormScale - 0.48) * 1.12, 0.42, 1.0) * nearFade : 0;
 
       let trailX = sx, trailY = sy, showTrail = false;
       let color = th.words[w.colorIdx % th.words.length];
@@ -4115,9 +4118,10 @@
         const dCard = Math.hypot((sx - grabX) / (340 * UI_S), (sy - grabY) / (185 * UI_S));
         if (dCard < 1.25) alpha *= lerp(1, smoothstep(0.55, 1.25, dCard) * 0.14, grabP);
       }
-      if (orbitBlend > 0.1 && gatherP < 0.05) {
-        const distCenter = Math.hypot((sx - W * 0.5) / (420 * UI_S), (sy - H * 0.48) / (340 * UI_S));
-        if (distCenter < 1.15 && rz > -180) alpha *= lerp(1, smoothstep(0.55, 1.15, distCenter) * 0.24, orbitBlend);
+      // Keep front-facing words (rz >= 0) 100% bright & crisp in the main view; only lightly soften words behind the heart!
+      if (orbitBlend > 0.1 && gatherP < 0.05 && rz < -60) {
+        const distCenter = Math.hypot((sx - W * 0.5) / (360 * UI_S), (sy - H * 0.48) / (280 * UI_S));
+        if (distCenter < 0.9) alpha *= lerp(1, 0.72 + smoothstep(0.35, 0.9, distCenter) * 0.28, orbitBlend);
       }
 
       w.sx = sx; w.sy = sy; w.sz = rz;
@@ -4326,6 +4330,7 @@
       const prevT = state.time;
       if (!state.paused) {
         state.time += dt;
+        state.orbitAngle += dt * 0.14;
         triggerPrologueSfxWindow(prevT, state.time);
         if (state.time >= TOTAL_SHOW_SEC) {
           state.autoPlay = false;
@@ -4353,7 +4358,8 @@
     }
 
     if (!state.paused && !isDragging) {
-      state.targetRotY += dt * (state.mode === 'orbit' ? 0.22 : 0.14);
+      state.orbitAngle += dt * 0.032;
+      state.targetRotY += dt * (state.mode === 'orbit' ? 0.055 : 0.048);
     }
     state.rotY = lerp(state.rotY, state.targetRotY, 1 - Math.exp(-dt * 6));
     state.rotX = lerp(state.rotX, state.targetRotX, 1 - Math.exp(-dt * 6));
@@ -4819,6 +4825,7 @@
       state.waitingForEnvelope = false; state.autoPlay = true; state.time = 0; state.paused = false;
       state.gathered = false; state.grabbedIdx = -1;
       state.targetZoom = 1; state.targetUserRotY = 0; state.targetUserRotX = 0;
+      state.orbitAngle = 0;
       updateZoomLabel();
       hideDockForReplay();
       syncUIState();
