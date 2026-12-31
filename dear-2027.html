@@ -810,7 +810,7 @@
 <div class="checkin-backdrop" id="checkinModal">
   <div class="checkin-card" id="checkinCard">
     <button class="checkin-close" id="btnCloseCheckin" title="返回信封">×</button>
-    <div class="checkin-eyebrow">☆₊⁺ 2027 新岁启封 ⋆*⋆ 专属定制 ₊☆</div>
+    <div class="checkin-eyebrow">☆₊⁺ 2027 新岁启封 ✦*✦ 专属定制 ₊☆</div>
     <div class="checkin-title">写下名字，开启这份星河</div>
     <div class="checkin-sub" id="checkinSub"><span class="nw">填个称呼，把信封署上你的名字，</span><span class="nw">开启专属跨年动画</span></div>
 
@@ -1851,8 +1851,10 @@
     const total = 104;
     const list = [];
     for (let i = 0; i < total; i++) {
-      const phi = Math.acos(1 - (2 * (i + 0.5)) / total);
-      const theta = Math.PI * (1 + Math.sqrt(5)) * i;
+      // Golden-strided index ensures mobile's first 56 words span BOTH top & bottom hemispheres symmetrically!
+      const k = (i * 37) % total;
+      const phi = Math.acos(1 - (2 * (k + 0.5)) / total);
+      const theta = Math.PI * (1 + Math.sqrt(5)) * k;
       const rad = 520 + r3() * 440;
       const gx = rad * Math.sin(phi) * Math.cos(theta) * 1.46;
       const gy = rad * Math.cos(phi) * 0.88;
@@ -2365,7 +2367,7 @@
     const envSyms = [
       { txt: '☆₊⁺', x: 0.11, y: 0.14, ph: 0.4, sz: 22 },
       { txt: '₊☆',  x: 0.89, y: 0.14, ph: 1.7, sz: 22 },
-      { txt: '⋆̩*̣̩⋆̩', x: 0.10, y: 0.36, ph: 2.5, sz: 18 },
+      { txt: '☆*☆', x: 0.10, y: 0.36, ph: 2.5, sz: 18 },
       { txt: '°❄️', x: 0.90, y: 0.34, ph: 3.3, sz: 20 },
       { txt: '✨',  x: 0.13, y: 0.78, ph: 4.1, sz: 20 },
       { txt: '💌',  x: 0.87, y: 0.78, ph: 5.0, sz: 20 },
@@ -2728,7 +2730,7 @@
     const line1 = [
       { txt: '✨', kind: 'emoji' },
       ...Array.from(l1).map(ch => ({ txt: ch, kind: /[，,。！!？?~～]/.test(ch) ? 'punc' : 'char' })),
-      { txt: '(˃ᴗ˂)', kind: 'kaomoji' },
+      { txt: '(>ω<)', kind: 'kaomoji' },
     ];
     const line2 = l2 ? [
       { txt: '💌', kind: 'emoji' },
@@ -2824,15 +2826,15 @@
   const PROLOGUE_ORNAMENTS = [
     { txt: '☆₊⁺',    x: 0.10, y: 0.15, mx: 0.14, my: 0.12, sz: 24, ph: 0.2, col: '#FFE88A' },
     { txt: '✨',     x: 0.19, y: 0.23, mx: 0.34, my: 0.16, sz: 22, ph: 1.1, col: '#FFE88A' },
-    { txt: '⋆̩*̣̩⋆̩', x: 0.08, y: 0.40, mx: 0.10, my: 0.26, sz: 20, ph: 2.0, col: '#86F7E8' },
+    { txt: '☆*☆',    x: 0.08, y: 0.40, mx: 0.10, my: 0.26, sz: 20, ph: 2.0, col: '#86F7E8' },
     { txt: '♡',      x: 0.10, y: 0.58, mx: 0.90, my: 0.27, sz: 21, ph: 2.8, col: '#FF9AC6' },
     { txt: '💌',     x: 0.13, y: 0.77, mx: 0.16, my: 0.83, sz: 23, ph: 3.6, col: '#FF9AC6' },
-    { txt: '⋆̩*̣̩⋆̩', x: 0.22, y: 0.85, mx: 0.38, my: 0.88, sz: 19, ph: 4.3, col: '#C9A8FF' },
-    { txt: '˃ᴗ˂',   x: 0.09, y: 0.89, mx: 0.18, my: 0.92, sz: 18, ph: 5.1, col: '#FFE88A' },
+    { txt: '✦*✦',    x: 0.22, y: 0.85, mx: 0.38, my: 0.88, sz: 19, ph: 4.3, col: '#C9A8FF' },
+    { txt: '>ω<',    x: 0.09, y: 0.89, mx: 0.18, my: 0.92, sz: 18, ph: 5.1, col: '#FFE88A' },
     { txt: '₊☆',     x: 0.90, y: 0.15, mx: 0.86, my: 0.12, sz: 24, ph: 0.8, col: '#68F7DE' },
     { txt: '💌',     x: 0.81, y: 0.22, mx: 0.66, my: 0.16, sz: 22, ph: 1.6, col: '#FF9AC6' },
     { txt: '°❄️',    x: 0.91, y: 0.38, mx: 0.86, my: 0.74, sz: 21, ph: 2.5, col: '#A8E8FF' },
-    { txt: '˚₊·',    x: 0.90, y: 0.57, mx: 0.13, my: 0.74, sz: 20, ph: 3.2, col: '#FFE88A' },
+    { txt: '°₊·',    x: 0.90, y: 0.57, mx: 0.13, my: 0.74, sz: 20, ph: 3.2, col: '#FFE88A' },
     { txt: '✨',     x: 0.87, y: 0.77, mx: 0.84, my: 0.83, sz: 23, ph: 4.0, col: '#FFE88A' },
     { txt: '☆₊⁺',    x: 0.78, y: 0.86, mx: 0.62, my: 0.88, sz: 20, ph: 4.8, col: '#86F7E8' },
     { txt: "='人'=", x: 0.89, y: 0.89, mx: 0.82, my: 0.92, sz: 18, ph: 5.6, col: '#FFB3D8' },
@@ -2899,7 +2901,7 @@
       gg.addColorStop(0.5, '#FF9AC6');
       gg.addColorStop(1, '#68F7DE');
       ctx.fillStyle = gg;
-      ctx.fillText('☆₊⁺   ⋆̩*̣̩⋆̩   °❄️   ⋆̩*̣̩⋆̩   ₊☆', W * 0.5, gy);
+      ctx.fillText('☆₊⁺   ✦*✦   °❄️   ✦*✦   ₊☆', W * 0.5, gy);
       ctx.restore();
     }
 
@@ -3045,9 +3047,9 @@
       ctx.font = `400 ${Math.round((isPortrait ? 19 : 22) * S)}px ${FONT_SYMBOL}`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillStyle = '#FFE88A';
-      ctx.fillText('⋆̩*̣̩⋆̩', sigCX - innerGap - dashLen * dashP - 28 * S, sigCY);
+      ctx.fillText('☆*☆', sigCX - innerGap - dashLen * dashP - 28 * S, sigCY);
       ctx.fillStyle = '#7AF7E4';
-      ctx.fillText('⋆̩*̣̩⋆̩', sigCX + innerGap + dashLen * dashP + 28 * S, sigCY);
+      ctx.fillText('☆*☆', sigCX + innerGap + dashLen * dashP + 28 * S, sigCY);
       ctx.restore();
     }
 
@@ -3179,7 +3181,7 @@
       ctx.font = `400 ${Math.round((isPortrait ? 20 : 23) * S)}px ${FONT_SYMBOL}`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillStyle = '#FFECC4';
-      ctx.fillText('˚₊·   ☆₊⁺   ✨   💌   ₊☆   ·₊˚', W * 0.5, by);
+      ctx.fillText('°₊·   ☆₊⁺   ✨   💌   ₊☆   ·₊°', W * 0.5, by);
       ctx.restore();
     }
     ctx.restore();
@@ -3568,12 +3570,21 @@
         : maxLineLen <= 9 ? (isPortrait ? 48 : 58)
         : (isPortrait ? 38 : 46)) * S
     );
+    const eyebrow = isPersonalWish
+      ? `✦ 2027 专属愿望签 · 「${config.signature}」为你见证 ✦`
+      : `✦ 2027 新岁上上签 · 「${config.signature}」赠 ✦`;
+    let eyebrowPx = Math.round((isPortrait ? 22 : 25) * S);
     ctx.save();
     ctx.font = `400 ${mainFontPx}px ${FONT_HAND}`;
     const measuredW = Math.max(...lines.map(l => ctx.measureText(l).width));
+    ctx.font = `400 ${eyebrowPx}px ${FONT_HAND}, ${FONT_SYMBOL}`;
+    const rawEyebrowW = ctx.measureText(eyebrow).width;
     ctx.restore();
 
-    const cardW = Math.min(W * 0.90, Math.max(390 * S, measuredW + 132 * S));
+    const cardW = Math.min(W * 0.92, Math.max(390 * S, measuredW + 124 * S, rawEyebrowW + 64 * S));
+    if (rawEyebrowW > cardW - 44 * S) {
+      eyebrowPx = Math.max(13, Math.floor(eyebrowPx * ((cardW - 44 * S) / rawEyebrowW)));
+    }
     const cardH = (lines.length > 1 ? 194 : 152) * S;
 
     ctx.save();
@@ -3638,13 +3649,10 @@
     roundRectPath(ctx, -cardW / 2, -cardH / 2, cardW, cardH, 30 * S);
     ctx.strokeStyle = bGrad; ctx.lineWidth = 3.2 * S; ctx.stroke();
 
-    // Eyebrow Tag (personal wish easter egg vs default wish card!)
+    // Eyebrow Tag (personal wish easter egg vs default wish card — auto-fitted inside card border!)
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = `400 ${Math.round(25 * S)}px ${FONT_HAND}, ${FONT_SYMBOL}`;
+    ctx.font = `400 ${eyebrowPx}px ${FONT_HAND}, ${FONT_SYMBOL}`;
     ctx.fillStyle = 'rgba(255, 236, 150, 0.96)';
-    const eyebrow = isPersonalWish
-      ? `✦  2027 专属愿望签 · 「${config.signature}」为你见证  ✦`
-      : `✦  2027 新岁上上签 · 「${config.signature}」赠  ✦`;
     ctx.fillText(eyebrow, 0, lines.length > 1 ? -58 * S : -42 * S);
 
     // Native Retina-sharp vector Headline Text (1 or 2 crisp centered lines)
@@ -3925,7 +3933,7 @@
     const S = isPortrait ? Math.min(W / 680, H / 1060) : UI_S;
     const fov = 1120 * S;
     const xStretch = isPortrait ? 0.56 : 1.0;
-    const yStretch = isPortrait ? 1.45 : 1.0;
+    const yStretch = isPortrait ? 1.18 : 1.0;
     const heartFit = Math.min((W * 0.90) / 1040, (H * 0.72) / 680);
 
     drawCosmicBackground(t, true);
@@ -4197,7 +4205,7 @@
     if (t >= 25.3 && t < 28.62) {
       grabP = smoothstep(25.3, 25.85, t) * (1 - smoothstep(28.48, 28.62, t));
       const gp = (t - 25.3) / 3.3;
-      grabX = W * (0.45 + Math.sin(gp * Math.PI * 1.45) * (isPortrait ? 0.04 : 0.09));
+      grabX = W * (isPortrait ? (0.50 + Math.sin(gp * Math.PI * 1.45) * 0.015) : (0.48 + Math.sin(gp * Math.PI * 1.45) * 0.07));
       grabY = H * (0.48 - Math.sin(gp * Math.PI) * 0.045);
     }
 
@@ -5173,7 +5181,7 @@
       g.fillText(`「${config.signature || '冇'}」赠  ·  Dear 2027`, 540, 1628);
       g.font = `400 30px ${FONT_SYMBOL}`;
       g.fillStyle = 'rgba(255,255,255,0.72)';
-      g.fillText('˚₊·  ☆₊⁺  ✨  💌  ₊☆  ·₊˚', 540, 1718);
+      g.fillText('°₊·  ☆₊⁺  ✨  💌  ₊☆  ·₊°', 540, 1718);
 
       return pc.toDataURL('image/png');
     }
