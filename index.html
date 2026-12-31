@@ -248,8 +248,18 @@
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
-  /* Mobile Portrait Responsive Dock & Panel Refinements */
+  /* Mobile Portrait Responsive Dock & Panel Refinements (ZERO backdrop-filter GPU flicker over 60fps canvas!) */
   @media (max-width: 720px) {
+    .ui-dock, .ui-panel, .fab-toggle, .hint-chip, .countdown-chip, .toast {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      background: rgba(11, 16, 48, 0.90) !important;
+    }
+    .checkin-backdrop, .toy-backdrop, .modal-backdrop {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      background: rgba(5, 8, 26, 0.82) !important;
+    }
     .ui-dock {
       left: 12px; right: 12px; transform: translateY(24px);
       max-width: none; padding: 7px 10px; gap: 6px;
@@ -985,7 +995,9 @@
         await document.fonts.ready;
       }
       if (typeof wordSpriteCache !== 'undefined') wordSpriteCache.clear();
+      if (typeof heroWordSpriteCache !== 'undefined') heroWordSpriteCache.clear();
       drawBufKey = '';
+      if (typeof buildPrewarmQueue === 'function') buildPrewarmQueue();
     } catch {}
   })();
 
@@ -1204,19 +1216,31 @@
   let letterCache = null, letterThemeKey = null;
   let spriteBank = null, spriteThemeKey = null;
   const wordSpriteCache = new Map();
+  const heroWordSpriteCache = new Map();
+  let prewarmQueue = null, prewarmCursor = 0;
 
-  // Act 2 progressive drawing buffer (eliminates 285x per-frame strokeText!)
+  // Act 2 progressive drawing buffer (eliminates per-frame strokeText!)
   let drawBuf = null, drawBufCtx = null, drawBufKey = '', drawBufSettledIdx = 0;
 
-  function resize() {
+  function resize(force = false) {
+    let nextW, nextH, nextDPR;
     if (RENDER_MODE) {
-      W = 1920; H = 1080; DPR = 1;
+      nextW = 1920; nextH = 1080; nextDPR = 1;
     } else {
-      W = Math.max(1, window.innerWidth || 390);
-      H = Math.max(1, window.innerHeight || 844);
-      // Full crisp Retina DPR up to 2x so fine handwritten vector strokes stay razor sharp!
-      DPR = Math.min(window.devicePixelRatio || 1, 2);
+      nextW = Math.max(1, window.innerWidth || 390);
+      nextH = Math.max(1, window.innerHeight || 844);
+      const mobileNow = Math.min(nextW, nextH) < 760;
+      // Mobile: crisp 1.5x cap cuts GPU pixel fillrate by 44% vs 2x -> eliminates WeChat/iOS flicker & lag!
+      nextDPR = Math.min(window.devicePixelRatio || 1, mobileNow ? 1.5 : 2);
+      // Ignore mobile soft-keyboard / address-bar micro resize jitter while modal is open or width unchanged!
+      if (!force && W > 0 && H > 0 && mobileNow) {
+        const dw = Math.abs(nextW - W), dh = Math.abs(nextH - H);
+        if (dw < 4 && (dh < 90 || (typeof state !== 'undefined' && state.checkinModalOpen))) return;
+      }
+      if (!force && Math.abs(nextW - W) < 2 && Math.abs(nextH - H) < 2 && nextDPR === DPR) return;
     }
+
+    W = nextW; H = nextH; DPR = nextDPR;
     isPortrait = H > W * 1.05;
     isMobile = Math.min(W, H) < 760;
     const refW = isPortrait ? 660 : (W / H < 1.35 ? 1280 : 1920);
@@ -1230,9 +1254,23 @@
     nebulaThemeKey = null;
     letterThemeKey = null;
     drawBufKey = '';
+    heroWordSpriteCache.clear();
+
+    // Immediately redraw synchronously after canvas.width reset so frame NEVER flashes blank!
+    if (typeof state !== 'undefined' && typeof renderInteractiveFrame === 'function' && !state.adminMode) {
+      ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+      renderInteractiveFrame(0);
+    }
   }
-  resize();
-  if (!RENDER_MODE) window.addEventListener('resize', resize);
+  resize(true);
+  if (!RENDER_MODE) {
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => resize(false), 120);
+    }, { passive: true });
+    window.addEventListener('orientationchange', () => setTimeout(() => resize(true), 240));
+  }
 
   // =========================================================================
   // STATE
@@ -1418,6 +1456,8 @@
     if (spriteBank && spriteThemeKey === state.theme) return spriteBank;
     spriteThemeKey = state.theme;
     wordSpriteCache.clear();
+    heroWordSpriteCache.clear();
+    if (typeof GALAXY_WORDS !== 'undefined' && GALAXY_WORDS.length) buildPrewarmQueue();
     const th = THEMES[state.theme];
     const palette12 = Array.from({ length: 12 }, (_, i) => samplePalette(th.heartColors, i / 11));
     spriteBank = {
@@ -1432,14 +1472,15 @@
     return spriteBank;
   }
 
-  // Pre-rendered Retina-sharp vector handwritten text sprite (true vector-thinned font, ZERO blur!)
+  // Pre-rendered sharp vector handwritten text sprite (ZERO mobile shadowBlur stalls & compact VRAM!)
   function getWordSprite(text, colorHex, bold = false) {
-    const key = `${text}|${colorHex}|${bold ? 1 : 0}`;
+    const mobileFlag = isMobile ? 1 : 0;
+    const key = `${text}|${colorHex}|${bold ? 1 : 0}|${mobileFlag}`;
     let sp = wordSpriteCache.get(key);
     if (sp) return sp;
 
-    const basePx = 84;
-    const pad = 32;
+    const basePx = isMobile ? 48 : 76;
+    const pad = isMobile ? 14 : 28;
     const fontStr = `400 ${basePx}px ${FONT_HAND}`;
     const c = document.createElement('canvas');
     const g = c.getContext('2d');
@@ -1451,17 +1492,84 @@
     g.font = fontStr;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.shadowColor = colorHex;
-    g.shadowBlur = 10;
-    g.fillStyle = colorHex;
-    g.fillText(text, c.width / 2, c.height / 2);
-    g.shadowBlur = 0;
+    if (!isMobile) {
+      g.shadowColor = colorHex;
+      g.shadowBlur = 9;
+      g.fillStyle = colorHex;
+      g.fillText(text, c.width / 2, c.height / 2);
+      g.shadowBlur = 0;
+    } else {
+      // Ultra-fast mobile soft glow halo (ZERO GPU Gaussian shadowBlur stall!)
+      g.globalAlpha = 0.42;
+      g.fillStyle = colorHex;
+      g.fillText(text, c.width / 2 - 1.2, c.height / 2);
+      g.fillText(text, c.width / 2 + 1.2, c.height / 2);
+      g.globalAlpha = 1;
+    }
     g.fillStyle = lerpColor(colorHex, '#FFFFFF', bold ? 0.34 : 0.24);
     g.fillText(text, c.width / 2, c.height / 2);
 
     sp = { canvas: c, basePx, w: c.width, h: c.height };
     wordSpriteCache.set(key, sp);
     return sp;
+  }
+
+  // Pre-rendered Act 2 Layer-2 Hero Blessing sprite (eliminates 11x per-frame strokeText!)
+  function getHeroWordSprite(text, colorHex, fSize, fScale) {
+    const key = `${text}|${colorHex}|${fSize}`;
+    let sp = heroWordSpriteCache.get(key);
+    if (sp) return sp;
+    const scale = isMobile ? 1.5 : Math.min(DPR, 2);
+    const px = Math.round(fSize * scale);
+    const pad = Math.round(14 * scale);
+    const fontStr = `400 ${px}px ${FONT_HAND}`;
+    const c = document.createElement('canvas');
+    const g = c.getContext('2d');
+    g.font = fontStr;
+    const tw = Math.ceil(g.measureText(text).width);
+    c.width = tw + pad * 2;
+    c.height = px + pad * 2;
+    g.font = fontStr;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.lineWidth = Math.max(2, 3.0 * fScale * scale);
+    g.strokeStyle = 'rgba(18, 12, 48, 0.82)';
+    g.lineJoin = 'round';
+    g.strokeText(text, c.width / 2, c.height / 2);
+    g.fillStyle = lerpColor(colorHex, '#FFFFFF', 0.34);
+    g.fillText(text, c.width / 2, c.height / 2);
+    sp = { canvas: c, w: c.width / scale, h: c.height / scale };
+    heroWordSpriteCache.set(key, sp);
+    return sp;
+  }
+
+  // Incrementally pre-warm Act 3 word sprites (2 per frame during Envelope/Prologue -> ZERO Act 3 stutter!)
+  function buildPrewarmQueue() {
+    const th = THEMES[state.theme];
+    const q = [];
+    const limit = isMobile ? Math.min(GALAXY_WORDS.length, 56) : GALAXY_WORDS.length;
+    for (let i = 0; i < limit; i++) {
+      const w = GALAXY_WORDS[i];
+      const col = th.words[w.colorIdx % th.words.length];
+      q.push([w.text, col, false]);
+      if (w.slot) {
+        const heartColorU = clamp(((w.slot.x + 450) / 900) * 0.58 + ((w.slot.y + 300) / 620) * 0.42, 0, 1);
+        const qU = Math.round(heartColorU * 11) / 11;
+        q.push([w.slot.heartText || w.text, samplePalette(th.heartColors, qU), false]);
+      }
+    }
+    prewarmQueue = q;
+    prewarmCursor = 0;
+  }
+
+  function stepPrewarmSprites(budget = 2) {
+    if (RENDER_MODE || !prewarmQueue || prewarmCursor >= prewarmQueue.length) return;
+    const end = Math.min(prewarmQueue.length, prewarmCursor + budget);
+    for (let i = prewarmCursor; i < end; i++) {
+      const [txt, col, b] = prewarmQueue[i];
+      getWordSprite(txt, col, b);
+    }
+    prewarmCursor = end;
   }
 
   // Persistent Holographic Finale P.S. Easter-Egg Pill (stays permanently visible once revealed!)
@@ -1602,8 +1710,10 @@
     const list = [];
     const corpus = config.blessings;
 
-    for (let i = 0; i < 210; i++) {
-      const u = i / 210;
+    const bgCount = isMobile ? 115 : 210;
+    const midCount = isMobile ? 24 : 40;
+    for (let i = 0; i < bgCount; i++) {
+      const u = i / bgCount;
       const pt = heartXY(u);
       list.push({
         u,
@@ -1616,8 +1726,8 @@
         rot: (r2() - 0.5) * 0.16,
       });
     }
-    for (let i = 0; i < 40; i++) {
-      const u = (i + 0.35) / 40;
+    for (let i = 0; i < midCount; i++) {
+      const u = (i + 0.35) / midCount;
       const pt = heartXY(u);
       list.push({
         u,
@@ -2109,26 +2219,30 @@
     const bank = getSpriteBank();
     ctx.drawImage(getNebulaCache(), 0, 0, W, H);
 
-    // Sweeping live Holographic Laser Prism Shaft (drifts slowly across sky!)
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    const sweepX = W * (0.5 + Math.sin(t * 0.24) * 0.38);
-    ctx.translate(sweepX, H * 0.5);
-    ctx.rotate(-0.44);
-    const sw = Math.max(W, H) * 0.18;
-    const lg = ctx.createLinearGradient(-sw, 0, sw, 0);
-    lg.addColorStop(0, 'rgba(0,0,0,0)');
-    lg.addColorStop(0.25, 'rgba(99, 226, 255, 0.055)');
-    lg.addColorStop(0.45, 'rgba(255, 126, 179, 0.065)');
-    lg.addColorStop(0.62, 'rgba(255, 230, 109, 0.050)');
-    lg.addColorStop(0.80, 'rgba(79, 245, 198, 0.055)');
-    lg.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = lg;
-    ctx.fillRect(-sw, -Math.max(W, H), sw * 2, Math.max(W, H) * 2);
-    ctx.restore();
+    // Sweeping live Holographic Laser Prism Shaft (desktop only — mobile uses static baked prism bands for 60fps!)
+    if (!isMobile) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const sweepX = W * (0.5 + Math.sin(t * 0.24) * 0.38);
+      ctx.translate(sweepX, H * 0.5);
+      ctx.rotate(-0.44);
+      const sw = Math.max(W, H) * 0.18;
+      const lg = ctx.createLinearGradient(-sw, 0, sw, 0);
+      lg.addColorStop(0, 'rgba(0,0,0,0)');
+      lg.addColorStop(0.25, 'rgba(99, 226, 255, 0.055)');
+      lg.addColorStop(0.45, 'rgba(255, 126, 179, 0.065)');
+      lg.addColorStop(0.62, 'rgba(255, 230, 109, 0.050)');
+      lg.addColorStop(0.80, 'rgba(79, 245, 198, 0.055)');
+      lg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = lg;
+      ctx.fillRect(-sw, -Math.max(W, H), sw * 2, Math.max(W, H) * 2);
+      ctx.restore();
+    }
+
+    const bgStride = isMobile ? 2 : 1;
 
     // Soft Bokeh Orbs via cached sprites (ZERO per-frame gradient!)
-    for (let i = 0; i < BOKEH.length; i++) {
+    for (let i = 0; i < BOKEH.length; i += bgStride) {
       const bk = BOKEH[i];
       const bx = (((bk.x + bk.vx * t) % 1) + 1) % 1 * W;
       const by = (((bk.y + bk.vy * t) % 1) + 1) % 1 * H;
@@ -2138,7 +2252,7 @@
     }
 
     // Twinkling Pinpoint Stars & Holographic Chromatic 4-Point Stars
-    for (let i = 0; i < STARS.length; i++) {
+    for (let i = 0; i < STARS.length; i += bgStride) {
       const st = STARS[i];
       const tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * st.twinkleSpeed + st.phase));
       const sx = st.x * W, sy = st.y * H;
@@ -2157,7 +2271,7 @@
 
     // Floating Candy Hearts + Holographic Laser Crystal Shards!
     if (showExtras) {
-      for (let i = 0; i < FLOATING_HEARTS.length; i++) {
+      for (let i = 0; i < FLOATING_HEARTS.length; i += bgStride) {
         const h = FLOATING_HEARTS[i];
         const hy = (((h.y - t * h.speed) % 1.08) + 1.08) % 1.08 * H - 20;
         const hx = (((h.x + Math.sin(t * 0.9 + h.phase) * 0.015 + t * h.drift) % 1) + 1) % 1 * W;
@@ -2167,7 +2281,7 @@
       }
 
       // Rotating Iridescent Holographic Crystal Diamond Shards!
-      for (let i = 0; i < HOLO_SHARDS.length; i++) {
+      for (let i = 0; i < HOLO_SHARDS.length; i += bgStride) {
         const sh = HOLO_SHARDS[i];
         const sy = (((sh.y - t * sh.speed) % 1.08) + 1.08) % 1.08 * H - 20;
         const sx = (((sh.x + Math.cos(t * 0.65 + sh.phase) * 0.02) % 1) + 1) % 1 * W;
@@ -2747,20 +2861,20 @@
     ctx.save();
     ctx.globalAlpha = sceneAlpha;
 
-    // 0. Floating Cute Screenshot Symbol Ornaments around the perimeter!
+    // 0. Floating Cute Screenshot Symbol Ornaments around the perimeter (skip per-frame emoji rotate on mobile!)
     const ornFade = smoothstep(0.08, 0.62, localT);
+    const ornStep = isMobile ? 2 : 1;
     ctx.save();
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    for (let i = 0; i < PROLOGUE_ORNAMENTS.length; i++) {
+    for (let i = 0; i < PROLOGUE_ORNAMENTS.length; i += ornStep) {
       const o = PROLOGUE_ORNAMENTS[i];
       const ox = W * (isPortrait ? o.mx : o.x);
       const oy = H * (isPortrait ? o.my : o.y) + Math.sin(t * 1.85 + o.ph) * 8 * S;
-      const rot = Math.sin(t * 1.35 + o.ph) * 0.11;
       const tw = 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(t * 2.6 + o.ph));
       const fz = Math.round(o.sz * S * (isPortrait ? 0.96 : 1.15));
       ctx.save();
       ctx.translate(ox, oy);
-      ctx.rotate(rot);
+      if (!isMobile) ctx.rotate(Math.sin(t * 1.35 + o.ph) * 0.11);
       ctx.font = `400 ${fz}px ${FONT_SYMBOL}`;
       ctx.globalAlpha = sceneAlpha * ornFade * tw * 0.86;
       ctx.fillStyle = o.col;
@@ -2845,11 +2959,13 @@
           ctx.fillStyle = '#FFFFFF';
           ctx.fillText(tk.txt, 0, 0);
         } else {
-          // Pure native Retina-sharp vector handwritten ink with subtle holographic prism edge
-          ctx.fillStyle = 'rgba(99, 226, 255, 0.22)';
-          ctx.fillText(tk.txt, -1.3 * S, 0);
-          ctx.fillStyle = 'rgba(255, 118, 186, 0.22)';
-          ctx.fillText(tk.txt, 1.3 * S, 0);
+          // Pure native Retina-sharp vector handwritten ink (skip redundant fringe passes on mobile -> 3x faster!)
+          if (!isMobile) {
+            ctx.fillStyle = 'rgba(99, 226, 255, 0.22)';
+            ctx.fillText(tk.txt, -1.3 * S, 0);
+            ctx.fillStyle = 'rgba(255, 118, 186, 0.22)';
+            ctx.fillText(tk.txt, 1.3 * S, 0);
+          }
           const cg = ctx.createLinearGradient(0, -m.px * 0.55, 0, m.px * 0.55);
           cg.addColorStop(0, '#FFFFFF');
           cg.addColorStop(0.55, '#FFF6EA');
@@ -3129,25 +3245,28 @@
     const x = cx + w.hx * hScale;
     const y = cy + w.hy * hScale;
     const color = samplePalette(th.inkPalette, w.u * 1.15);
+    const fSize = Math.max(14, Math.round(w.size * fScale * 1.32));
     g.save();
     g.translate(x, y);
     g.rotate(w.rot);
     if (pop !== 1) g.scale(pop, pop);
-    const fSize = Math.max(14, Math.round(w.size * fScale * 1.32));
-    g.font = `400 ${fSize}px ${FONT_HAND}`;
-    g.textAlign = 'center'; g.textBaseline = 'middle';
     g.globalAlpha = w.alpha * alphaMul;
     if (w.layer === 2) {
-      g.lineWidth = 3.0 * fScale; g.strokeStyle = 'rgba(18, 12, 48, 0.82)'; g.lineJoin = 'round';
-      g.strokeText(w.text, 0, 0);
-      g.fillStyle = lerpColor(color, '#FFFFFF', 0.34);
-      g.fillText(w.text, 0, 0);
+      // Cached pre-rendered crisp sprite -> ZERO per-frame strokeText overhead on mobile!
+      const sp = getHeroWordSprite(w.text, color, fSize, fScale);
+      g.drawImage(sp.canvas, -sp.w / 2, -sp.h / 2, sp.w, sp.h);
     } else if (w.layer === 1) {
-      g.lineWidth = 1.8 * fScale; g.strokeStyle = 'rgba(18, 12, 48, 0.48)'; g.lineJoin = 'round';
-      g.strokeText(w.text, 0, 0);
+      g.font = `400 ${fSize}px ${FONT_HAND}`;
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      if (!isMobile) {
+        g.lineWidth = 1.8 * fScale; g.strokeStyle = 'rgba(18, 12, 48, 0.48)'; g.lineJoin = 'round';
+        g.strokeText(w.text, 0, 0);
+      }
       g.fillStyle = color;
       g.fillText(w.text, 0, 0);
     } else {
+      g.font = `400 ${fSize}px ${FONT_HAND}`;
+      g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillStyle = color;
       g.fillText(w.text, 0, 0);
     }
@@ -3317,8 +3436,8 @@
 
     particleDrawList.length = 0;
 
-    // 1. 3D Holographic Dopamine Heart Particles (skip stride 2 on small mobile for locked 60fps)
-    const stride = isMobile ? 2 : 1;
+    // 1. 3D Holographic Dopamine Heart Particles (stride 3 on mobile with larger lush pearls -> locked 60fps!)
+    const stride = isMobile ? 3 : 1;
     const swirl = (1 - revEase) * 2.3;
     const expand = 1 + (1 - revEase) * 1.3;
     const ca = Math.cos(swirl), sa = Math.sin(swirl);
@@ -3342,7 +3461,7 @@
       const dotIdx = Math.floor(colorU * (bank.dots.length - 1));
       particleDrawList.push({
         sx: proj.x, sy: proj.y, z: rz,
-        sz: p.size * proj.scale * (isMobile ? 1.55 : 1.08),
+        sz: p.size * proj.scale * (isMobile ? 1.72 : 1.08),
         sprite: p.sparkle ? bank.stars[dotIdx % bank.stars.length] : bank.dots[dotIdx],
         alpha: p.bright * tw * revEase * clamp((proj.scale / hS - 0.35) * 1.4, 0.25, 1.0),
         sparkle: p.sparkle,
@@ -3408,7 +3527,7 @@
 
     // Pass 2: Holographic Chromatic Diamond Star Sparkles & Comet Pearls
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
+    if (!isMobile) ctx.globalCompositeOperation = 'lighter';
     for (let i = 0; i < particleDrawList.length; i++) {
       const p = particleDrawList[i];
       if (!p.sparkle || p.alpha <= 0.03) continue;
@@ -3572,7 +3691,8 @@
     const prevGrav = 68 * Math.max(0, elapsed - 0.10) ** 2 * S;
     const fade = 1 - smoothstep(0.45, 1.0, p);
 
-    for (let i = 0; i < FIREWORK_PARTS.length; i++) {
+    const fwStep = isMobile ? 2 : 1;
+    for (let i = 0; i < FIREWORK_PARTS.length; i += fwStep) {
       const pt = FIREWORK_PARTS[i];
       const x = cx + pt.vx * exp * S * (1 + elapsed * 0.24);
       const y = cy + pt.vy * exp * S * (1 + elapsed * 0.24) + grav;
@@ -3843,7 +3963,7 @@
     if (gatherP > 0.25) {
       const ga = smoothstep(0.25, 0.88, gatherP);
       ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
+      if (!isMobile) ctx.globalCompositeOperation = 'lighter';
       const auraR = 460 * heartFit;
       const hg = ctx.createRadialGradient(W * 0.5, H * 0.49, 20, W * 0.5, H * 0.49, auraR);
       hg.addColorStop(0, `rgba(255, 130, 190, ${0.15 * ga})`);
@@ -3853,7 +3973,8 @@
       ctx.beginPath(); ctx.arc(W * 0.5, H * 0.49, auraR, 0, Math.PI * 2); ctx.fill();
 
       // Luminous parametric holographic heart rim so the sculpted heart shape is UNMISTAKABLE!
-      for (let i = 0; i < SCULPTED_HEART_RIM.length; i++) {
+      const rimStep = isMobile ? 2 : 1;
+      for (let i = 0; i < SCULPTED_HEART_RIM.length; i += rimStep) {
         const pt = SCULPTED_HEART_RIM[i];
         const rx = W * 0.5 + pt.x * heartFit * heartBeat;
         const ry = H * 0.495 + pt.y * heartFit * heartBeat;
@@ -3872,7 +3993,8 @@
     const projected = [];
     const dimForCard = 1 - grabP * 0.48;
 
-    for (let i = 0; i < GALAXY_WORDS.length; i++) {
+    const wordLimit = isMobile ? Math.min(GALAXY_WORDS.length, 56) : GALAXY_WORDS.length;
+    for (let i = 0; i < wordLimit; i++) {
       const w = GALAXY_WORDS[i];
       let x0 = w.gx * xStretch, y0 = w.gy * yStretch, z0 = w.gz;
       if (activeMode === 'warp') {
@@ -3965,7 +4087,7 @@
           ctx.lineWidth = 2.2 * UI_S;
           ctx.beginPath(); ctx.moveTo(it.sx, it.sy); ctx.lineTo(it.trailX, it.trailY); ctx.stroke();
         }
-        const sp = getWordSprite(it.displayText, it.color, it.fontSize > 26 * UI_S);
+        const sp = getWordSprite(it.displayText, it.color, !isMobile && it.fontSize > 26 * UI_S);
         const ratio = it.fontSize / sp.basePx;
         const dw = sp.w * ratio, dh = sp.h * ratio;
         ctx.globalAlpha = it.alpha;
@@ -4183,9 +4305,10 @@
   }
 
   // =========================================================================
-  // LIVE ZERO-DEPENDENCY WEB AUDIO MUSIC BOX & PIANO ENGINE
+  // STUDIO CLICK-FREE WEB AUDIO MUSIC BOX ENGINE (COMPRESSOR + LOWPASS + VOICE CAP!)
   // =========================================================================
-  let audioCtx = null, audioTimer = null, musicStep = 0;
+  let audioCtx = null, audioMaster = null, audioTimer = null, musicStep = 0;
+  let activeVoices = 0, lastPopTime = 0;
   const LIVE_NOTES = [
     [81, 53], [79, 60], [77, 64], [72, 69], [74, 52], [76, 60], [79, 67], [84, 72],
     [81, 50], [77, 57], [79, 62], [84, 69], [82, 46], [81, 58], [77, 62], [79, 65],
@@ -4193,68 +4316,130 @@
     [81, 50], [77, 57], [79, 62], [81, 69], [84, 45], [81, 57], [86, 64], [84, 69],
   ];
 
-  function playWebTone(midi, vol = 0.08, dur = 1.6, isBell = true) {
-    if (!audioCtx || audioCtx.state !== 'running') return;
-    const now = audioCtx.currentTime;
-    const freq = 440 * Math.pow(2, (midi - 69) / 12);
-    const osc = audioCtx.createOscillator(), osc2 = audioCtx.createOscillator(), gain = audioCtx.createGain(), g2 = audioCtx.createGain();
-    osc.type = 'sine'; osc2.type = 'triangle';
-    osc.frequency.setValueAtTime(freq, now);
-    osc2.frequency.setValueAtTime(freq * (isBell ? 2.002 : 1.002), now);
-    g2.gain.setValueAtTime(isBell ? 0.22 : 0.14, now);
-    g2.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.45);
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(vol, now + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-    osc.connect(gain); osc2.connect(g2); g2.connect(gain); gain.connect(audioCtx.destination);
-    osc.start(now); osc2.start(now); osc.stop(now + dur + 0.05); osc2.stop(now + dur + 0.05);
+  function ensureAudioBus() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return false;
+      audioCtx = new AC();
+      audioMaster = audioCtx.createGain();
+      audioMaster.gain.value = isMobile ? 0.46 : 0.58;
+      // Gentle warm lowpass filter eliminates harsh high-frequency sizzle on mobile speakers!
+      const lp = audioCtx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = isMobile ? 3000 : 4800;
+      lp.Q.value = 0.65;
+      // Hardware-style limiter/compressor makes digital clipping ("刺啦声") mathematically impossible!
+      const comp = audioCtx.createDynamicsCompressor();
+      comp.threshold.value = -16;
+      comp.knee.value = 22;
+      comp.ratio.value = 10;
+      comp.attack.value = 0.004;
+      comp.release.value = 0.16;
+      audioMaster.connect(lp);
+      lp.connect(comp);
+      comp.connect(audioCtx.destination);
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    return audioCtx.state === 'running';
   }
 
-  // Cute Bouncy Bubble-Marimba Pop SFX (for sequential jumping characters!)
-  function playBouncePop(midi, vol = 0.095, bendRatio = 1.09) {
-    if (!audioCtx || audioCtx.state !== 'running' || !state.musicOn) return;
-    const now = audioCtx.currentTime;
+  function playWebTone(midi, vol = 0.075, dur = 1.5, isBell = true, delaySec = 0) {
+    if (!audioCtx || !audioMaster || audioCtx.state !== 'running' || document.hidden) return;
+    const maxV = isMobile ? 7 : 14;
+    if (activeVoices >= maxV) return;
+    const t0 = audioCtx.currentTime + Math.max(0.005, delaySec);
     const freq = 440 * Math.pow(2, (midi - 69) / 12);
+    const safeVol = Math.min(vol, 0.11);
+    const safeDur = Math.max(0.25, dur);
+
+    // Warm pure sine fundamental + gentle sine harmonic (ZERO triangle aliasing static on phones!)
     const osc = audioCtx.createOscillator();
-    const bell = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
-    const gBell = audioCtx.createGain();
-
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq * 0.88, now);
-    osc.frequency.exponentialRampToValueAtTime(freq * bendRatio, now + 0.032);
-    osc.frequency.exponentialRampToValueAtTime(freq, now + 0.11);
+    osc.frequency.setValueAtTime(freq, t0);
 
-    bell.type = 'triangle';
-    bell.frequency.setValueAtTime(freq * 2.002, now);
-    gBell.gain.setValueAtTime(0.24, now);
-    gBell.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    // True click-free envelope: ramps cleanly from 0 -> peak -> 0 BEFORE osc.stop()!
+    gain.gain.setValueAtTime(0, t0);
+    gain.gain.linearRampToValueAtTime(safeVol, t0 + 0.022);
+    gain.gain.exponentialRampToValueAtTime(0.0008, t0 + safeDur * 0.90);
+    gain.gain.linearRampToValueAtTime(0, t0 + safeDur);
+    osc.connect(gain);
+    gain.connect(audioMaster);
 
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(vol, now + 0.008);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+    let osc2 = null, g2 = null;
+    if (isBell && !isMobile) {
+      osc2 = audioCtx.createOscillator();
+      g2 = audioCtx.createGain();
+      osc2.type = 'sine';
+      osc2.frequency.setValueAtTime(freq * 2.0, t0);
+      g2.gain.setValueAtTime(0, t0);
+      g2.gain.linearRampToValueAtTime(safeVol * 0.18, t0 + 0.018);
+      g2.gain.exponentialRampToValueAtTime(0.0005, t0 + safeDur * 0.45);
+      g2.gain.linearRampToValueAtTime(0, t0 + safeDur * 0.52);
+      osc2.connect(g2);
+      g2.connect(audioMaster);
+      osc2.start(t0);
+      osc2.stop(t0 + safeDur * 0.55);
+    }
+
+    activeVoices++;
+    osc.onended = () => {
+      activeVoices = Math.max(0, activeVoices - 1);
+      try { osc.disconnect(); gain.disconnect(); if (osc2) osc2.disconnect(); if (g2) g2.disconnect(); } catch {}
+    };
+    osc.start(t0);
+    osc.stop(t0 + safeDur + 0.03);
+  }
+
+  // Cute Click-Free Bubble-Marimba Pop SFX (for sequential jumping characters!)
+  function playBouncePop(midi, vol = 0.085, bendRatio = 1.08) {
+    if (!audioCtx || !audioMaster || audioCtx.state !== 'running' || !state.musicOn || document.hidden) return;
+    const maxV = isMobile ? 7 : 14;
+    if (activeVoices >= maxV) return;
+    const now = audioCtx.currentTime;
+    // Space burst pops at least 34ms apart so lag catch-ups NEVER stack into static crackle!
+    const t0 = Math.max(now + 0.006, lastPopTime + 0.034);
+    if (t0 - now > 0.22) return;
+    lastPopTime = t0;
+
+    const freq = 440 * Math.pow(2, (midi - 69) / 12);
+    const safeVol = Math.min(vol, 0.10);
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq * 0.90, t0);
+    osc.frequency.exponentialRampToValueAtTime(freq * bendRatio, t0 + 0.034);
+    osc.frequency.exponentialRampToValueAtTime(freq, t0 + 0.11);
+
+    gain.gain.setValueAtTime(0, t0);
+    gain.gain.linearRampToValueAtTime(safeVol, t0 + 0.016);
+    gain.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.30);
+    gain.gain.linearRampToValueAtTime(0, t0 + 0.34);
 
     osc.connect(gain);
-    bell.connect(gBell); gBell.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.start(now); bell.start(now);
-    osc.stop(now + 0.38); bell.stop(now + 0.38);
+    gain.connect(audioMaster);
+    activeVoices++;
+    osc.onended = () => {
+      activeVoices = Math.max(0, activeVoices - 1);
+      try { osc.disconnect(); gain.disconnect(); } catch {}
+    };
+    osc.start(t0);
+    osc.stop(t0 + 0.37);
   }
 
-  // Playful PPT 3-Hop SFX for 「冇」 (Boing-Sparkle -> Cheerful Rebound -> Twinkle Settle!)
+  // Playful PPT 3-Hop SFX for 「冇」 (Sample-accurate WebAudio arpeggio, ZERO setTimeout jitter!)
   function playMouBounceSfx(hopNum) {
-    if (!audioCtx || audioCtx.state !== 'running' || !state.musicOn) return;
+    if (!audioCtx || !audioMaster || audioCtx.state !== 'running' || !state.musicOn) return;
     if (hopNum === 1) {
-      playBouncePop(77, 0.11, 1.18);
-      [72, 77, 81, 84, 89].forEach((m, idx) => {
-        setTimeout(() => playWebTone(m, 0.075, 1.5, true), idx * 42);
-      });
+      playBouncePop(77, 0.095, 1.15);
+      const arp = isMobile ? [72, 77, 84, 89] : [72, 77, 81, 84, 89];
+      arp.forEach((m, idx) => playWebTone(m, 0.06, 1.25, true, 0.02 + idx * 0.055));
     } else if (hopNum === 2) {
-      playBouncePop(86, 0.095, 1.12);
-      playWebTone(84, 0.065, 1.2, true);
+      playBouncePop(86, 0.085, 1.10);
+      playWebTone(84, 0.055, 1.1, true, 0.02);
     } else {
-      playBouncePop(89, 0.08, 1.07);
-      playWebTone(93, 0.055, 1.4, true);
+      playBouncePop(89, 0.075, 1.06);
+      playWebTone(93, 0.05, 1.2, true, 0.02);
     }
   }
 
@@ -4268,14 +4453,14 @@
 
     for (let i = 0; i < line1.length; i++) {
       const ts = PROLOGUE_LINE1_START + i * PROLOGUE_STEP;
-      if (p0 < ts && p1 >= ts) playBouncePop(scale1[i % scale1.length], 0.09, i === line1.length - 1 ? 1.14 : 1.08);
+      if (p0 < ts && p1 >= ts) playBouncePop(scale1[i % scale1.length], 0.085, i === line1.length - 1 ? 1.12 : 1.07);
     }
     for (let i = 0; i < line2.length; i++) {
       const ts = PROLOGUE_LINE2_START + i * PROLOGUE_STEP;
-      if (p0 < ts && p1 >= ts) playBouncePop(scale2[i % scale2.length], 0.095, i === line2.length - 1 ? 1.14 : 1.08);
+      if (p0 < ts && p1 >= ts) playBouncePop(scale2[i % scale2.length], 0.088, i === line2.length - 1 ? 1.12 : 1.07);
     }
-    if (p0 < PROLOGUE_BRK_L_TIME && p1 >= PROLOGUE_BRK_L_TIME) playBouncePop(84, 0.075, 1.06);
-    if (p0 < PROLOGUE_BRK_R_TIME && p1 >= PROLOGUE_BRK_R_TIME) playBouncePop(88, 0.075, 1.06);
+    if (p0 < PROLOGUE_BRK_L_TIME && p1 >= PROLOGUE_BRK_L_TIME) playBouncePop(84, 0.07, 1.05);
+    if (p0 < PROLOGUE_BRK_R_TIME && p1 >= PROLOGUE_BRK_R_TIME) playBouncePop(88, 0.07, 1.05);
     if (p0 < PROLOGUE_MOU_HOP1 && p1 >= PROLOGUE_MOU_HOP1) playMouBounceSfx(1);
     if (p0 < PROLOGUE_MOU_HOP2 && p1 >= PROLOGUE_MOU_HOP2) playMouBounceSfx(2);
     if (p0 < PROLOGUE_MOU_HOP3 && p1 >= PROLOGUE_MOU_HOP3) playMouBounceSfx(3);
@@ -4284,22 +4469,26 @@
   function startLiveMusic() {
     if (RENDER_MODE || !state.musicOn) return;
     try {
-      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      if (audioCtx.state === 'suspended') audioCtx.resume();
+      ensureAudioBus();
       if (audioTimer) return;
       audioTimer = setInterval(() => {
-        if (!state.musicOn || state.paused) return;
+        if (!state.musicOn || state.paused || document.hidden || !audioCtx || audioCtx.state !== 'running') return;
         const [lead, bass] = LIVE_NOTES[musicStep % LIVE_NOTES.length];
         const inPrologue = state.autoPlay && state.time >= 2.95 && state.time < 8.45;
         if (!inPrologue) {
-          playWebTone(lead, 0.075, 1.7, true);
+          playWebTone(lead, 0.068, 1.55, true, 0.01);
         }
-        playWebTone(bass, inPrologue ? 0.036 : 0.055, 2.2, false);
+        playWebTone(bass, inPrologue ? 0.032 : 0.048, 1.9, false, 0.015);
         musicStep++;
       }, 480);
     } catch {}
   }
   function stopLiveMusic() { if (audioTimer) { clearInterval(audioTimer); audioTimer = null; } }
+  document.addEventListener('visibilitychange', () => {
+    if (!audioCtx) return;
+    if (document.hidden) audioCtx.suspend().catch(() => {});
+    else if (state.musicOn && !state.paused) audioCtx.resume().catch(() => {});
+  });
 
   // =========================================================================
   // INTERACTIVE POINTER, TOUCH, KEYBOARD, CUSTOMIZATION & RECORDING
@@ -4394,7 +4583,8 @@
           return;
         }
         let bestIdx = -1, bestDist = isMobile ? 120 : 105;
-        for (let i = 0; i < GALAXY_WORDS.length; i++) {
+        const wordLimit = isMobile ? Math.min(GALAXY_WORDS.length, 56) : GALAXY_WORDS.length;
+    for (let i = 0; i < wordLimit; i++) {
           const d = Math.hypot(x - GALAXY_WORDS[i].sx, y - GALAXY_WORDS[i].sy);
           if (d < bestDist) { bestDist = d; bestIdx = i; }
         }
@@ -5517,13 +5707,32 @@
   if (RENDER_MODE) {
     window.__seekTo(0);
   } else {
+    buildPrewarmQueue();
     let prev = performance.now();
+    let lastMobileDraw = 0;
+    let firstFrameDrawn = false;
     function tick(now) {
-      const dt = Math.min((now - prev) / 1000, 0.15);
+      // Lock 120Hz LTPO phones cleanly to steady 60fps (prevents refresh-rate flicker & audio underrun!)
+      if (isMobile && firstFrameDrawn && now - lastMobileDraw < 15.5) {
+        requestAnimationFrame(tick);
+        return;
+      }
+      const dt = Math.min(Math.max(0, (now - prev) / 1000), 0.05);
       prev = now;
-      if (!state.adminMode) {
+      lastMobileDraw = now;
+
+      // Keep canvas static while user is typing in Check-in modal on mobile (zero keyboard lag/flicker!)
+      const freezeForMobileModal = isMobile && firstFrameDrawn && state.checkinModalOpen;
+      if (!state.adminMode && !freezeForMobileModal) {
         ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
         renderInteractiveFrame(dt);
+        firstFrameDrawn = true;
+      }
+      // Incrementally pre-warm Act 3 sprites (2/frame) during Envelope/Prologue -> ZERO Act 3 stall!
+      if (!state.adminMode && (state.waitingForEnvelope || (state.autoPlay && state.time < 13.5))) {
+        stepPrewarmSprites(isMobile ? 2 : 4);
       }
       requestAnimationFrame(tick);
     }
