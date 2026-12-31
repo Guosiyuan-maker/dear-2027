@@ -4333,19 +4333,19 @@
       if (!AC) return false;
       audioCtx = new AC();
       audioMaster = audioCtx.createGain();
-      audioMaster.gain.value = isMobile ? 0.46 : 0.58;
+      audioMaster.gain.value = isMobile ? 0.95 : 1.0;
       // Gentle warm lowpass filter eliminates harsh high-frequency sizzle on mobile speakers!
       const lp = audioCtx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.value = isMobile ? 3000 : 4800;
+      lp.frequency.value = isMobile ? 3800 : 5400;
       lp.Q.value = 0.65;
       // Hardware-style limiter/compressor makes digital clipping ("刺啦声") mathematically impossible!
       const comp = audioCtx.createDynamicsCompressor();
-      comp.threshold.value = -16;
-      comp.knee.value = 22;
-      comp.ratio.value = 10;
-      comp.attack.value = 0.004;
-      comp.release.value = 0.16;
+      comp.threshold.value = -8;
+      comp.knee.value = 12;
+      comp.ratio.value = 12;
+      comp.attack.value = 0.003;
+      comp.release.value = 0.14;
       audioMaster.connect(lp);
       lp.connect(comp);
       comp.connect(audioCtx.destination);
@@ -4354,13 +4354,13 @@
     return audioCtx.state === 'running';
   }
 
-  function playWebTone(midi, vol = 0.075, dur = 1.5, isBell = true, delaySec = 0) {
+  function playWebTone(midi, vol = 0.15, dur = 1.5, isBell = true, delaySec = 0) {
     if (!audioCtx || !audioMaster || audioCtx.state !== 'running' || document.hidden) return;
     const maxV = isMobile ? 7 : 14;
     if (activeVoices >= maxV) return;
     const t0 = audioCtx.currentTime + Math.max(0.005, delaySec);
     const freq = 440 * Math.pow(2, (midi - 69) / 12);
-    const safeVol = Math.min(vol, 0.11);
+    const safeVol = Math.min(vol, 0.24);
     const safeDur = Math.max(0.25, dur);
 
     // Warm pure sine fundamental + gentle sine harmonic (ZERO triangle aliasing static on phones!)
@@ -4414,7 +4414,7 @@
     lastPopTime = t0;
 
     const freq = 440 * Math.pow(2, (midi - 69) / 12);
-    const safeVol = Math.min(vol, 0.10);
+    const safeVol = Math.min(vol * 1.45, 0.20);
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = 'sine';
@@ -4487,9 +4487,9 @@
         const [lead, bass] = LIVE_NOTES[musicStep % LIVE_NOTES.length];
         const inPrologue = state.autoPlay && state.time >= 2.95 && state.time < 8.45;
         if (!inPrologue) {
-          playWebTone(lead, 0.068, 1.55, true, 0.01);
+          playWebTone(lead, 0.18, 1.55, true, 0.01);
         }
-        playWebTone(bass, inPrologue ? 0.032 : 0.048, 1.9, false, 0.015);
+        playWebTone(bass, inPrologue ? 0.085 : 0.13, 1.9, false, 0.015);
         musicStep++;
       }, 480);
     } catch {}
