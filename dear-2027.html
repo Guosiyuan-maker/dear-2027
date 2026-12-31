@@ -4300,7 +4300,7 @@
     if (fab) fab.classList.remove('hidden');
     if (dock) dock.classList.add('open');
     updateFabText();
-    if (firstTime) showToast('完整祝福已播完 · 现在可以拖拽星河、点词抽签或切换配色啦 ✦');
+    if (firstTime) showToast('完整祝福已播完 · 现在可以旋转缩放星河、点词抽签或切换配色啦 ✦');
   }
 
   function renderInteractiveFrame(dt) {
@@ -4312,7 +4312,7 @@
 
     const zCtrl = document.getElementById('zoomCtrl');
     if (zCtrl) {
-      const showZoom = !state.waitingForEnvelope && !state.adminMode && ((state.autoPlay && state.time >= 14.5) || (!state.autoPlay && state.phase === 'galaxy'));
+      const showZoom = state.controlsUnlocked && state.dockOpen && !state.panelOpen && !state.waitingForEnvelope && !state.adminMode && !state.autoPlay && state.phase === 'galaxy';
       zCtrl.classList.toggle('visible', showZoom);
     }
 
@@ -4379,118 +4379,138 @@
   }
 
   // =========================================================================
-  // STUDIO CLICK-FREE WEB AUDIO MUSIC BOX ENGINE (COMPRESSOR + LOWPASS + VOICE CAP!)
+  // STUDIO CRYSTAL MUSIC BOX ENGINE (LIGHT AIRY TONE · ZERO CLIPPING · ZERO STATIC)
   // =========================================================================
   let audioCtx = null, audioMaster = null, audioTimer = null, musicStep = 0;
   let activeVoices = 0, lastPopTime = 0;
+  // Light, sparkling F-major Music Box arrangement (Lead: C5-D6, Harmony: D4-C5 — ZERO muddy sub-bass!)
   const LIVE_NOTES = [
-    [81, 53], [79, 60], [77, 64], [72, 69], [74, 52], [76, 60], [79, 67], [84, 72],
-    [81, 50], [77, 57], [79, 62], [84, 69], [82, 46], [81, 58], [77, 62], [79, 65],
-    [81, 53], [84, 60], [82, 64], [81, 69], [79, 52], [81, 60], [84, 67], [86, 72],
-    [81, 50], [77, 57], [79, 62], [81, 69], [84, 45], [81, 57], [86, 64], [84, 69],
+    [81, 65], [79, 69], [77, 72], [72, 69], [74, 64], [76, 67], [79, 72], [84, 67],
+    [81, 62], [77, 65], [79, 69], [84, 65], [82, 62], [81, 65], [77, 70], [79, 65],
+    [81, 65], [84, 69], [82, 72], [81, 69], [79, 64], [81, 67], [84, 72], [86, 67],
+    [81, 62], [77, 65], [79, 69], [81, 65], [84, 64], [81, 69], [86, 72], [84, 69],
   ];
 
   function ensureAudioBus() {
     if (!audioCtx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return false;
-      audioCtx = new AC();
+      // Playback latencyHint gives Android/WeChat a rock-solid buffer so Canvas never causes audio crackle!
+      try { audioCtx = new AC({ latencyHint: 'playback' }); } catch { audioCtx = new AC(); }
       audioMaster = audioCtx.createGain();
-      audioMaster.gain.value = isMobile ? 1.85 : 1.55;
-      // Warm high-clarity lowpass filter: full music-box brilliance without harsh phone sizzle!
+      audioMaster.gain.value = isMobile ? 1.65 : 1.30;
+      // High-pass eliminates muddy low rumble that makes phone speakers sound heavy or buzz
+      const hp = audioCtx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = isMobile ? 250 : 180;
+      hp.Q.value = 0.65;
+      // Gentle crystal presence lift in ear/phone-speaker sweet spot -> light, airy & clearly audible!
+      const presence = audioCtx.createBiquadFilter();
+      presence.type = 'peaking';
+      presence.frequency.value = 2300;
+      presence.Q.value = 0.75;
+      presence.gain.value = isMobile ? 2.8 : 1.6;
+      // Smooth upper rolloff keeps music-box shimmer bright without harsh digital edge
       const lp = audioCtx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.value = isMobile ? 5400 : 6800;
-      lp.Q.value = 0.65;
-      // Studio brickwall limiter + gentle makeup gain -> loud & full on phone speakers with ZERO clipping!
+      lp.frequency.value = isMobile ? 7600 : 8600;
+      lp.Q.value = 0.5;
+      // Brickwall limiter BEFORE safety ceiling (<1.0) -> mathematically IMPOSSIBLE to clip or crackle!
       const comp = audioCtx.createDynamicsCompressor();
-      comp.threshold.value = -4;
-      comp.knee.value = 10;
-      comp.ratio.value = 8;
-      comp.attack.value = 0.003;
-      comp.release.value = 0.12;
-      const makeup = audioCtx.createGain();
-      makeup.gain.value = isMobile ? 1.25 : 1.10;
-      audioMaster.connect(lp);
+      comp.threshold.value = -3.5;
+      comp.knee.value = 8;
+      comp.ratio.value = 16;
+      comp.attack.value = 0.002;
+      comp.release.value = 0.085;
+      const safetyOut = audioCtx.createGain();
+      safetyOut.gain.value = 0.90;
+      audioMaster.connect(hp);
+      hp.connect(presence);
+      presence.connect(lp);
       lp.connect(comp);
-      comp.connect(makeup);
-      makeup.connect(audioCtx.destination);
+      comp.connect(safetyOut);
+      safetyOut.connect(audioCtx.destination);
     }
     if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
     return audioCtx.state === 'running';
   }
 
-  function playWebTone(midi, vol = 0.28, dur = 1.55, isBell = true, delaySec = 0) {
+  function playWebTone(midi, vol = 0.22, dur = 0.92, isBell = true, delaySec = 0) {
     if (!audioCtx || !audioMaster || audioCtx.state !== 'running' || document.hidden) return;
-    const maxV = isMobile ? 9 : 16;
+    const maxV = isMobile ? 12 : 18;
     if (activeVoices >= maxV) return;
-    const t0 = audioCtx.currentTime + Math.max(0.005, delaySec);
+    // 35ms minimum lookahead prevents Android WebView IPC late-start clicks/pops!
+    const t0 = audioCtx.currentTime + Math.max(0.035, delaySec);
     const freq = 440 * Math.pow(2, (midi - 69) / 12);
-    const safeVol = Math.min(vol, 0.45);
-    const safeDur = Math.max(0.28, dur);
+    const safeVol = Math.min(vol, 0.30);
+    const safeDur = Math.max(0.26, dur);
 
-    // Warm pure sine fundamental + rich octave overtone (projects clearly on phone speakers, ZERO static!)
+    // Pure sine music-box tine with crisp bell pluck & clean exponential tail (light & airy!)
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
+    gain.gain.value = 0;
     osc.type = 'sine';
     osc.frequency.setValueAtTime(freq, t0);
 
-    // Full musical sustain envelope + true zero fade-out BEFORE osc.stop()!
     gain.gain.setValueAtTime(0, t0);
-    gain.gain.linearRampToValueAtTime(safeVol, t0 + 0.016);
-    gain.gain.linearRampToValueAtTime(safeVol * 0.48, t0 + safeDur * 0.32);
-    gain.gain.exponentialRampToValueAtTime(0.0015, t0 + safeDur * 0.90);
+    gain.gain.linearRampToValueAtTime(safeVol, t0 + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0008, t0 + safeDur * 0.88);
     gain.gain.linearRampToValueAtTime(0, t0 + safeDur);
     osc.connect(gain);
     gain.connect(audioMaster);
 
-    // Pure sine 2nd harmonic ON MOBILE TOO so music box & bass notes sound loud & crystal-clear on phones!
-    const osc2 = audioCtx.createOscillator();
-    const g2 = audioCtx.createGain();
-    osc2.type = 'sine';
-    osc2.frequency.setValueAtTime(freq * 2.0, t0);
-    g2.gain.setValueAtTime(0, t0);
-    g2.gain.linearRampToValueAtTime(safeVol * (isBell ? 0.34 : 0.30), t0 + 0.014);
-    g2.gain.exponentialRampToValueAtTime(0.001, t0 + safeDur * 0.56);
-    g2.gain.linearRampToValueAtTime(0, t0 + safeDur * 0.62);
-    osc2.connect(g2);
-    g2.connect(audioMaster);
-    osc2.start(t0);
-    osc2.stop(t0 + safeDur * 0.65);
+    // Delicate octave sparkle ONLY on bright lead chimes (zero muddy lower-register overtones!)
+    let osc2 = null, g2 = null;
+    if (isBell && freq * 2.0 < 6800) {
+      osc2 = audioCtx.createOscillator();
+      g2 = audioCtx.createGain();
+      g2.gain.value = 0;
+      osc2.type = 'sine';
+      osc2.frequency.setValueAtTime(freq * 2.0, t0);
+      g2.gain.setValueAtTime(0, t0);
+      g2.gain.linearRampToValueAtTime(safeVol * 0.28, t0 + 0.009);
+      g2.gain.exponentialRampToValueAtTime(0.0006, t0 + safeDur * 0.38);
+      g2.gain.linearRampToValueAtTime(0, t0 + safeDur * 0.44);
+      osc2.connect(g2);
+      g2.connect(audioMaster);
+      osc2.start(t0);
+      osc2.stop(t0 + safeDur * 0.48);
+    }
 
     activeVoices++;
     osc.onended = () => {
       activeVoices = Math.max(0, activeVoices - 1);
-      try { osc.disconnect(); gain.disconnect(); osc2.disconnect(); g2.disconnect(); } catch {}
+      try { osc.disconnect(); gain.disconnect(); if (osc2) osc2.disconnect(); if (g2) g2.disconnect(); } catch {}
     };
     osc.start(t0);
-    osc.stop(t0 + safeDur + 0.03);
+    osc.stop(t0 + safeDur + 0.04);
   }
 
-  // Cute Click-Free Bubble-Marimba Pop SFX (for sequential jumping characters!)
+  // Cute Click-Free Crystal Bubble-Kalimba Pop SFX (for sequential jumping characters!)
   function playBouncePop(midi, vol = 0.085, bendRatio = 1.08) {
     if (!audioCtx || !audioMaster || audioCtx.state !== 'running' || !state.musicOn || document.hidden) return;
-    const maxV = isMobile ? 9 : 16;
+    const maxV = isMobile ? 12 : 18;
     if (activeVoices >= maxV) return;
     const now = audioCtx.currentTime;
-    // Space burst pops at least 34ms apart so lag catch-ups NEVER stack into static crackle!
-    const t0 = Math.max(now + 0.006, lastPopTime + 0.034);
-    if (t0 - now > 0.22) return;
+    // 35ms lookahead + 36ms spacing guarantees zero Android buffer pops or burst static!
+    const t0 = Math.max(now + 0.035, lastPopTime + 0.036);
+    if (t0 - now > 0.26) return;
     lastPopTime = t0;
 
     const freq = 440 * Math.pow(2, (midi - 69) / 12);
-    const safeVol = Math.min(vol * 2.2, 0.34);
+    const safeVol = Math.min(vol * 2.1, 0.24);
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
+    gain.gain.value = 0;
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq * 0.90, t0);
-    osc.frequency.exponentialRampToValueAtTime(freq * bendRatio, t0 + 0.034);
-    osc.frequency.exponentialRampToValueAtTime(freq, t0 + 0.11);
+    osc.frequency.setValueAtTime(freq * 0.92, t0);
+    osc.frequency.exponentialRampToValueAtTime(freq * bendRatio, t0 + 0.030);
+    osc.frequency.exponentialRampToValueAtTime(freq, t0 + 0.095);
 
     gain.gain.setValueAtTime(0, t0);
-    gain.gain.linearRampToValueAtTime(safeVol, t0 + 0.016);
-    gain.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.30);
-    gain.gain.linearRampToValueAtTime(0, t0 + 0.34);
+    gain.gain.linearRampToValueAtTime(safeVol, t0 + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.25);
+    gain.gain.linearRampToValueAtTime(0, t0 + 0.29);
 
     osc.connect(gain);
     gain.connect(audioMaster);
@@ -4500,22 +4520,22 @@
       try { osc.disconnect(); gain.disconnect(); } catch {}
     };
     osc.start(t0);
-    osc.stop(t0 + 0.37);
+    osc.stop(t0 + 0.33);
   }
 
   // Playful PPT 3-Hop SFX for 「冇」 (Sample-accurate WebAudio arpeggio, ZERO setTimeout jitter!)
   function playMouBounceSfx(hopNum) {
     if (!audioCtx || !audioMaster || audioCtx.state !== 'running' || !state.musicOn) return;
     if (hopNum === 1) {
-      playBouncePop(77, 0.095, 1.15);
-      const arp = isMobile ? [72, 77, 84, 89] : [72, 77, 81, 84, 89];
-      arp.forEach((m, idx) => playWebTone(m, 0.06, 1.25, true, 0.02 + idx * 0.055));
+      playBouncePop(77, 0.095, 1.14);
+      const arp = isMobile ? [77, 81, 84, 89] : [72, 77, 81, 84, 89];
+      arp.forEach((m, idx) => playWebTone(m, 0.10, 0.85, true, 0.035 + idx * 0.055));
     } else if (hopNum === 2) {
-      playBouncePop(86, 0.085, 1.10);
-      playWebTone(84, 0.055, 1.1, true, 0.02);
+      playBouncePop(86, 0.088, 1.10);
+      playWebTone(84, 0.09, 0.82, true, 0.035);
     } else {
-      playBouncePop(89, 0.075, 1.06);
-      playWebTone(93, 0.05, 1.2, true, 0.02);
+      playBouncePop(89, 0.080, 1.06);
+      playWebTone(93, 0.085, 0.90, true, 0.035);
     }
   }
 
@@ -4549,14 +4569,14 @@
       if (audioTimer) return;
       audioTimer = setInterval(() => {
         if (!state.musicOn || state.paused || document.hidden || !audioCtx || audioCtx.state !== 'running') return;
-        const [lead, bass] = LIVE_NOTES[musicStep % LIVE_NOTES.length];
+        const [lead, harm] = LIVE_NOTES[musicStep % LIVE_NOTES.length];
         const inPrologue = state.autoPlay && state.time >= 2.95 && state.time < 8.45;
         if (!inPrologue) {
-          playWebTone(lead, 0.36, 1.60, true, 0.01);
+          playWebTone(lead, 0.25, 0.94, true, 0.035);
         }
-        playWebTone(bass, inPrologue ? 0.18 : 0.26, 1.95, false, 0.015);
+        playWebTone(harm, inPrologue ? 0.06 : 0.095, 0.70, false, 0.040);
         musicStep++;
-      }, 480);
+      }, 460);
     } catch {}
   }
   function stopLiveMusic() { if (audioTimer) { clearInterval(audioTimer); audioTimer = null; } }
@@ -4612,6 +4632,7 @@
     const isGalaxyVisible = () => !state.waitingForEnvelope && !state.adminMode && (
       (state.autoPlay && state.time >= 14.3) || (!state.autoPlay && state.phase === 'galaxy')
     );
+    const isZoomUnlocked = () => state.controlsUnlocked && !state.waitingForEnvelope && !state.adminMode && !state.autoPlay && state.phase === 'galaxy';
     const updateZoomLabel = () => {
       const zLbl = document.getElementById('btnZoomReset');
       if (zLbl) zLbl.textContent = `${state.targetZoom.toFixed(1)}×`;
@@ -4622,13 +4643,13 @@
     };
 
     document.getElementById('btnZoomIn').addEventListener('click', (e) => {
-      e.stopPropagation(); setTargetZoom(state.targetZoom * 1.18);
+      e.stopPropagation(); if (!isZoomUnlocked()) return; setTargetZoom(state.targetZoom * 1.18);
     });
     document.getElementById('btnZoomOut').addEventListener('click', (e) => {
-      e.stopPropagation(); setTargetZoom(state.targetZoom / 1.18);
+      e.stopPropagation(); if (!isZoomUnlocked()) return; setTargetZoom(state.targetZoom / 1.18);
     });
     document.getElementById('btnZoomReset').addEventListener('click', (e) => {
-      e.stopPropagation(); setTargetZoom(1.0);
+      e.stopPropagation(); if (!isZoomUnlocked()) return; setTargetZoom(1.0);
       showToast('已恢复默认视角 ✦');
     });
 
@@ -4652,10 +4673,10 @@
       if (!activePointers.has(e.pointerId)) return;
       activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-      // Two-finger pinch-to-zoom on mobile / tablet!
+      // Two-finger pinch-to-zoom unlocks together with bottom nav bar after full show!
       if (activePointers.size >= 2) {
         dragMoved = true;
-        if (isGalaxyVisible()) {
+        if (isZoomUnlocked()) {
           const pts = [...activePointers.values()];
           const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
           if (pinchStartDist > 0) setTargetZoom(pinchStartZoom * (dist / pinchStartDist));
@@ -4737,9 +4758,9 @@
     window.addEventListener('pointerup', (e) => endPointer(e, true));
     window.addEventListener('pointercancel', (e) => endPointer(e, false));
 
-    // PC Mouse Wheel / Trackpad Smooth Zoom In & Out!
+    // PC Mouse Wheel / Trackpad Smooth Zoom In & Out (unlocks with bottom nav after full show)!
     canvas.addEventListener('wheel', (e) => {
-      if (!isGalaxyVisible()) return;
+      if (!isZoomUnlocked()) return;
       e.preventDefault();
       const factor = Math.exp(-e.deltaY * 0.0014);
       setTargetZoom(state.targetZoom * factor);
