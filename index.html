@@ -559,6 +559,38 @@
     .countdown-chip { top: calc(max(14px, env(safe-area-inset-top)) + 44px); font-size: 15px; padding: 5px 13px; }
   }
 
+  /* Sleek Floating 3D Galaxy Zoom Control (+ / 1x / -) */
+  .zoom-ctrl {
+    position: fixed;
+    right: max(14px, env(safe-area-inset-right));
+    top: 50%;
+    transform: translateY(-50%) translateX(18px);
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    padding: 5px; border-radius: 999px;
+    background: rgba(12, 17, 50, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.20);
+    box-shadow: 0 8px 26px rgba(0, 0, 0, 0.40);
+    opacity: 0; pointer-events: none; z-index: 20;
+    transition: opacity 0.35s ease, transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .zoom-ctrl.visible { opacity: 1; pointer-events: auto; transform: translateY(-50%) translateX(0); }
+  .zoom-btn {
+    width: 34px; height: 34px; border-radius: 50%; border: none; cursor: pointer;
+    background: rgba(255, 255, 255, 0.08); color: #FFFDF5;
+    font-size: 20px; line-height: 1; display: flex; align-items: center; justify-content: center;
+    transition: background 0.16s ease, transform 0.14s ease;
+  }
+  .zoom-btn:hover { background: rgba(79, 245, 198, 0.26); }
+  .zoom-btn:active { transform: scale(0.92); }
+  .zoom-val {
+    font-size: 13px; color: #FFE88A; cursor: pointer; padding: 2px 3px;
+    letter-spacing: 0.02em; white-space: nowrap;
+  }
+  @media (max-width: 720px) {
+    .zoom-ctrl { right: 10px; padding: 4px; }
+    .zoom-btn { width: 32px; height: 32px; font-size: 18px; }
+  }
+
   .nw { white-space: nowrap; display: inline-block; }
 
   /* Sleek translucent scrollbar inside holographic modals */
@@ -708,8 +740,13 @@
 <canvas id="stage"></canvas>
 
 <div class="ui-layer" id="uiLayer">
-  <div class="hint-chip" id="hintChip">拖动旋转星河 · 点词抽签 · 试试盲盒签和放烟花</div>
+  <div class="hint-chip" id="hintChip">拖动旋转星河 · 双指/滚轮缩放 · 点词抽签 · 盲盒放烟花</div>
   <div class="countdown-chip" id="countdownChip">✨ 距离 2027 还有 --:--:--</div>
+  <div class="zoom-ctrl" id="zoomCtrl" title="放大 / 缩小星河（也支持双指捏合或鼠标滚轮）">
+    <button type="button" class="zoom-btn" id="btnZoomIn" aria-label="放大星河">+</button>
+    <span class="zoom-val" id="btnZoomReset" title="点击恢复默认大小">1.0×</span>
+    <button type="button" class="zoom-btn" id="btnZoomOut" aria-label="缩小星河">−</button>
+  </div>
 
   <button class="fab-toggle hidden" id="fabToggle" title="展开/收起互动控制栏">
     <span class="fab-dot"></span>
@@ -1296,6 +1333,12 @@
     rotX: 0,
     targetRotY: 0,
     targetRotX: 0,
+    zoom: 1,
+    targetZoom: 1,
+    userRotY: 0,
+    userRotX: 0,
+    targetUserRotY: 0,
+    targetUserRotX: 0,
     gathered: false,
     gatherProgress: 0,
     grabbedIdx: -1,
@@ -3424,17 +3467,18 @@
 
   const particleDrawList = [];
 
-  function draw3DParticleHeartAndRings(t, reveal, rotYBase) {
+  function draw3DParticleHeartAndRings(t, reveal, rotYBase, userRotYOffset = 0, userRotXOffset = 0) {
     if (reveal <= 0.005) return;
     const th = THEMES[state.theme];
     const bank = getSpriteBank();
-    // Scale ONLY fov by hS (keep 3D world coords unscaled so projection never double-scales by hS²!)
+    // Scale ONLY fov by hS * zoom (keep 3D world coords unscaled so projection never double-scales by hS²!)
     const hS = isPortrait ? Math.min(W / 660, H / 960) : UI_S;
-    const fov = 1120 * hS;
+    const zMul = state.zoom || 1;
+    const fov = 1120 * hS * zMul;
     const revEase = easeOutCubic(reveal);
 
-    const rotY = Math.sin(rotYBase * 0.85) * 0.34;
-    const rotX = 0.06 + Math.sin(t * 0.65) * 0.05;
+    const rotY = Math.sin(rotYBase * 0.85) * 0.34 + userRotYOffset;
+    const rotX = clamp(0.06 + Math.sin(t * 0.65) * 0.05 + userRotXOffset, -0.82, 0.82);
     const beat = 1 + 0.038 * Math.pow(Math.max(0, Math.sin(t * 2.9)), 6);
     const cosY = Math.cos(rotY), sinY = Math.sin(rotY);
     const cosX = Math.cos(rotX), sinX = Math.sin(rotX);
@@ -3929,12 +3973,13 @@
   function drawGalaxyScene(t, opts) {
     const th = THEMES[state.theme];
     const bank = getSpriteBank();
-    // Keep 3D world coords unscaled; scale ONLY fov by S (fixes mobile S² shrink!)
+    // Keep 3D world coords unscaled; scale ONLY fov by S * zoom (fixes mobile S² shrink + enables smooth zoom!)
     const S = isPortrait ? Math.min(W / 680, H / 1060) : UI_S;
-    const fov = 1120 * S;
+    const zMul = state.zoom || 1;
+    const fov = 1120 * S * zMul;
     const xStretch = isPortrait ? 0.56 : 1.0;
     const yStretch = isPortrait ? 1.18 : 1.0;
-    const heartFit = Math.min((W * 0.90) / 1040, (H * 0.72) / 680);
+    const heartFit = Math.min((W * 0.90) / 1040, (H * 0.72) / 680) * zMul;
 
     drawCosmicBackground(t, true);
 
@@ -4033,13 +4078,14 @@
       const proj = project3D(rx, ry, rz, fov);
       let sx = proj ? proj.x : W * 0.5;
       let sy = proj ? proj.y : H * 0.5;
-      const normScale = proj ? Math.min(proj.scale / S, 1.38) : 0.3;
+      const baseNormScale = proj ? Math.min(proj.scale / (S * zMul), 1.38) : 0.3;
+      const normScale = baseNormScale * zMul;
       const nearFade = proj ? smoothstep(260, 620, proj.dz) : 0;
-      let alpha = proj ? clamp((normScale - 0.38) * 1.25, 0.16, 1.0) * nearFade : 0;
+      let alpha = proj ? clamp((baseNormScale - 0.38) * 1.25, 0.16, 1.0) * nearFade : 0;
 
       let trailX = sx, trailY = sy, showTrail = false;
       let color = th.words[w.colorIdx % th.words.length];
-      let fontSize = Math.min(w.baseSize * normScale * UI_S * (isPortrait ? 1.18 : 1.06), (orbitBlend > 0.2 ? 44 : 58) * UI_S);
+      let fontSize = Math.min(w.baseSize * normScale * UI_S * (isPortrait ? 1.18 : 1.06), (orbitBlend > 0.2 ? 44 : 58) * UI_S * zMul);
       let displayText = w.text;
 
       if (gatherP > 0.001) {
@@ -4108,8 +4154,10 @@
     };
 
     if (orbitBlend > 0.01) {
+      const heartUserY = state.autoPlay ? state.userRotY : (state.rotY - (1.14 + (TOTAL_SHOW_SEC - 30.4) * 0.24));
+      const heartUserX = state.autoPlay ? state.userRotX : state.rotX;
       drawWordBatch(-1e9, 0);
-      draw3DParticleHeartAndRings(t, orbitBlend, t - 31.8);
+      draw3DParticleHeartAndRings(t, orbitBlend, t - 31.8, heartUserY, heartUserX);
       drawWordBatch(0, 1e9);
     } else {
       drawWordBatch(-1e9, 1e9);
@@ -4218,7 +4266,9 @@
     const shuPsAlpha = smoothstep(32.0, 32.65, t);
 
     drawGalaxyScene(t, {
-      rotY, rotX, gatherP, scatterBurstP,
+      rotY: rotY + state.userRotY,
+      rotX: clamp(rotX + state.userRotX, -0.82, 0.82),
+      gatherP, scatterBurstP,
       grabP, grabText: config.featured, grabX, grabY,
       fireworkElapsed, fireworkX: W * 0.5, fireworkY: H * 0.46,
       orbitBlend, statusLabel, statusColor,
@@ -4255,6 +4305,17 @@
 
   function renderInteractiveFrame(dt) {
     const th = THEMES[state.theme];
+    const smoothK = 1 - Math.exp(-dt * 8);
+    state.zoom = lerp(state.zoom, state.targetZoom, smoothK);
+    state.userRotY = lerp(state.userRotY, state.targetUserRotY, smoothK);
+    state.userRotX = lerp(state.userRotX, state.targetUserRotX, smoothK);
+
+    const zCtrl = document.getElementById('zoomCtrl');
+    if (zCtrl) {
+      const showZoom = !state.waitingForEnvelope && !state.adminMode && ((state.autoPlay && state.time >= 14.5) || (!state.autoPlay && state.phase === 'galaxy'));
+      zCtrl.classList.toggle('visible', showZoom);
+    }
+
     if (state.waitingForEnvelope) {
       state.envIdleTime += dt;
       drawEnvelopeScene(state.envIdleTime, 0);
@@ -4271,8 +4332,10 @@
           state.phase = 'galaxy';
           state.mode = 'orbit';
           state.orbitBlend = 1;
-          state.rotY = 1.14 + (TOTAL_SHOW_SEC - 30.4) * 0.24;
+          state.rotY = 1.14 + (TOTAL_SHOW_SEC - 30.4) * 0.24 + state.userRotY;
           state.targetRotY = state.rotY;
+          state.rotX = state.userRotX;
+          state.targetRotX = state.rotX;
           unlockControlsAfterFullShow();
           syncUIState();
         }
@@ -4333,70 +4396,72 @@
       if (!AC) return false;
       audioCtx = new AC();
       audioMaster = audioCtx.createGain();
-      audioMaster.gain.value = isMobile ? 0.95 : 1.0;
-      // Gentle warm lowpass filter eliminates harsh high-frequency sizzle on mobile speakers!
+      audioMaster.gain.value = isMobile ? 1.85 : 1.55;
+      // Warm high-clarity lowpass filter: full music-box brilliance without harsh phone sizzle!
       const lp = audioCtx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.value = isMobile ? 3800 : 5400;
+      lp.frequency.value = isMobile ? 5400 : 6800;
       lp.Q.value = 0.65;
-      // Hardware-style limiter/compressor makes digital clipping ("刺啦声") mathematically impossible!
+      // Studio brickwall limiter + gentle makeup gain -> loud & full on phone speakers with ZERO clipping!
       const comp = audioCtx.createDynamicsCompressor();
-      comp.threshold.value = -8;
-      comp.knee.value = 12;
-      comp.ratio.value = 12;
+      comp.threshold.value = -4;
+      comp.knee.value = 10;
+      comp.ratio.value = 8;
       comp.attack.value = 0.003;
-      comp.release.value = 0.14;
+      comp.release.value = 0.12;
+      const makeup = audioCtx.createGain();
+      makeup.gain.value = isMobile ? 1.25 : 1.10;
       audioMaster.connect(lp);
       lp.connect(comp);
-      comp.connect(audioCtx.destination);
+      comp.connect(makeup);
+      makeup.connect(audioCtx.destination);
     }
     if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
     return audioCtx.state === 'running';
   }
 
-  function playWebTone(midi, vol = 0.15, dur = 1.5, isBell = true, delaySec = 0) {
+  function playWebTone(midi, vol = 0.28, dur = 1.55, isBell = true, delaySec = 0) {
     if (!audioCtx || !audioMaster || audioCtx.state !== 'running' || document.hidden) return;
-    const maxV = isMobile ? 7 : 14;
+    const maxV = isMobile ? 9 : 16;
     if (activeVoices >= maxV) return;
     const t0 = audioCtx.currentTime + Math.max(0.005, delaySec);
     const freq = 440 * Math.pow(2, (midi - 69) / 12);
-    const safeVol = Math.min(vol, 0.24);
-    const safeDur = Math.max(0.25, dur);
+    const safeVol = Math.min(vol, 0.45);
+    const safeDur = Math.max(0.28, dur);
 
-    // Warm pure sine fundamental + gentle sine harmonic (ZERO triangle aliasing static on phones!)
+    // Warm pure sine fundamental + rich octave overtone (projects clearly on phone speakers, ZERO static!)
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(freq, t0);
 
-    // True click-free envelope: ramps cleanly from 0 -> peak -> 0 BEFORE osc.stop()!
+    // Full musical sustain envelope + true zero fade-out BEFORE osc.stop()!
     gain.gain.setValueAtTime(0, t0);
-    gain.gain.linearRampToValueAtTime(safeVol, t0 + 0.022);
-    gain.gain.exponentialRampToValueAtTime(0.0008, t0 + safeDur * 0.90);
+    gain.gain.linearRampToValueAtTime(safeVol, t0 + 0.016);
+    gain.gain.linearRampToValueAtTime(safeVol * 0.48, t0 + safeDur * 0.32);
+    gain.gain.exponentialRampToValueAtTime(0.0015, t0 + safeDur * 0.90);
     gain.gain.linearRampToValueAtTime(0, t0 + safeDur);
     osc.connect(gain);
     gain.connect(audioMaster);
 
-    let osc2 = null, g2 = null;
-    if (isBell && !isMobile) {
-      osc2 = audioCtx.createOscillator();
-      g2 = audioCtx.createGain();
-      osc2.type = 'sine';
-      osc2.frequency.setValueAtTime(freq * 2.0, t0);
-      g2.gain.setValueAtTime(0, t0);
-      g2.gain.linearRampToValueAtTime(safeVol * 0.18, t0 + 0.018);
-      g2.gain.exponentialRampToValueAtTime(0.0005, t0 + safeDur * 0.45);
-      g2.gain.linearRampToValueAtTime(0, t0 + safeDur * 0.52);
-      osc2.connect(g2);
-      g2.connect(audioMaster);
-      osc2.start(t0);
-      osc2.stop(t0 + safeDur * 0.55);
-    }
+    // Pure sine 2nd harmonic ON MOBILE TOO so music box & bass notes sound loud & crystal-clear on phones!
+    const osc2 = audioCtx.createOscillator();
+    const g2 = audioCtx.createGain();
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(freq * 2.0, t0);
+    g2.gain.setValueAtTime(0, t0);
+    g2.gain.linearRampToValueAtTime(safeVol * (isBell ? 0.34 : 0.30), t0 + 0.014);
+    g2.gain.exponentialRampToValueAtTime(0.001, t0 + safeDur * 0.56);
+    g2.gain.linearRampToValueAtTime(0, t0 + safeDur * 0.62);
+    osc2.connect(g2);
+    g2.connect(audioMaster);
+    osc2.start(t0);
+    osc2.stop(t0 + safeDur * 0.65);
 
     activeVoices++;
     osc.onended = () => {
       activeVoices = Math.max(0, activeVoices - 1);
-      try { osc.disconnect(); gain.disconnect(); if (osc2) osc2.disconnect(); if (g2) g2.disconnect(); } catch {}
+      try { osc.disconnect(); gain.disconnect(); osc2.disconnect(); g2.disconnect(); } catch {}
     };
     osc.start(t0);
     osc.stop(t0 + safeDur + 0.03);
@@ -4405,7 +4470,7 @@
   // Cute Click-Free Bubble-Marimba Pop SFX (for sequential jumping characters!)
   function playBouncePop(midi, vol = 0.085, bendRatio = 1.08) {
     if (!audioCtx || !audioMaster || audioCtx.state !== 'running' || !state.musicOn || document.hidden) return;
-    const maxV = isMobile ? 7 : 14;
+    const maxV = isMobile ? 9 : 16;
     if (activeVoices >= maxV) return;
     const now = audioCtx.currentTime;
     // Space burst pops at least 34ms apart so lag catch-ups NEVER stack into static crackle!
@@ -4414,7 +4479,7 @@
     lastPopTime = t0;
 
     const freq = 440 * Math.pow(2, (midi - 69) / 12);
-    const safeVol = Math.min(vol * 1.45, 0.20);
+    const safeVol = Math.min(vol * 2.2, 0.34);
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = 'sine';
@@ -4487,9 +4552,9 @@
         const [lead, bass] = LIVE_NOTES[musicStep % LIVE_NOTES.length];
         const inPrologue = state.autoPlay && state.time >= 2.95 && state.time < 8.45;
         if (!inPrologue) {
-          playWebTone(lead, 0.18, 1.55, true, 0.01);
+          playWebTone(lead, 0.36, 1.60, true, 0.01);
         }
-        playWebTone(bass, inPrologue ? 0.085 : 0.13, 1.9, false, 0.015);
+        playWebTone(bass, inPrologue ? 0.18 : 0.26, 1.95, false, 0.015);
         musicStep++;
       }, 480);
     } catch {}
@@ -4542,27 +4607,89 @@
       updateFabText();
     });
 
+    const activePointers = new Map();
+    let pinchStartDist = 0, pinchStartZoom = 1;
+    const isGalaxyVisible = () => !state.waitingForEnvelope && !state.adminMode && (
+      (state.autoPlay && state.time >= 14.3) || (!state.autoPlay && state.phase === 'galaxy')
+    );
+    const updateZoomLabel = () => {
+      const zLbl = document.getElementById('btnZoomReset');
+      if (zLbl) zLbl.textContent = `${state.targetZoom.toFixed(1)}×`;
+    };
+    const setTargetZoom = (z) => {
+      state.targetZoom = clamp(z, 0.55, 2.25);
+      updateZoomLabel();
+    };
+
+    document.getElementById('btnZoomIn').addEventListener('click', (e) => {
+      e.stopPropagation(); setTargetZoom(state.targetZoom * 1.18);
+    });
+    document.getElementById('btnZoomOut').addEventListener('click', (e) => {
+      e.stopPropagation(); setTargetZoom(state.targetZoom / 1.18);
+    });
+    document.getElementById('btnZoomReset').addEventListener('click', (e) => {
+      e.stopPropagation(); setTargetZoom(1.0);
+      showToast('已恢复默认视角 ✦');
+    });
+
+    canvas.addEventListener('touchstart', () => { startLiveMusic(); }, { passive: true });
+
     canvas.addEventListener('pointerdown', (e) => {
       startLiveMusic();
-      isDragging = true; dragMoved = false;
-      lastX = e.clientX; lastY = e.clientY;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePointers.size === 1) {
+        isDragging = true; dragMoved = false;
+        lastX = e.clientX; lastY = e.clientY;
+      } else if (activePointers.size === 2) {
+        dragMoved = true;
+        const pts = [...activePointers.values()];
+        pinchStartDist = Math.max(10, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
+        pinchStartZoom = state.targetZoom;
+      }
     });
 
     window.addEventListener('pointermove', (e) => {
+      if (!activePointers.has(e.pointerId)) return;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      // Two-finger pinch-to-zoom on mobile / tablet!
+      if (activePointers.size >= 2) {
+        dragMoved = true;
+        if (isGalaxyVisible()) {
+          const pts = [...activePointers.values()];
+          const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          if (pinchStartDist > 0) setTargetZoom(pinchStartZoom * (dist / pinchStartDist));
+        }
+        return;
+      }
+
       if (!isDragging) return;
       const dx = e.clientX - lastX, dy = e.clientY - lastY;
       if (Math.hypot(dx, dy) > 5) dragMoved = true;
       lastX = e.clientX; lastY = e.clientY;
-      if (state.controlsUnlocked && !state.autoPlay && state.phase === 'galaxy') {
-        state.targetRotY += dx * 0.0055;
-        state.targetRotX = clamp(state.targetRotX + dy * 0.004, -0.75, 0.75);
+
+      // Single-finger / PC mouse drag smoothly rotates the 3D galaxy BOTH during show & interactive mode!
+      if (isGalaxyVisible()) {
+        if (state.autoPlay) {
+          state.targetUserRotY += dx * 0.0065;
+          state.targetUserRotX = clamp(state.targetUserRotX + dy * 0.005, -0.78, 0.78);
+        } else {
+          state.targetRotY += dx * 0.0065;
+          state.targetRotX = clamp(state.targetRotX + dy * 0.005, -0.78, 0.78);
+        }
       }
     });
 
-    window.addEventListener('pointerup', (e) => {
+    const endPointer = (e, allowClick) => {
+      if (activePointers.has(e.pointerId)) activePointers.delete(e.pointerId);
+      if (activePointers.size === 1) {
+        const rem = [...activePointers.values()][0];
+        lastX = rem.x; lastY = rem.y;
+        return;
+      }
       if (!isDragging) return;
       isDragging = false;
-      if (dragMoved) return;
+      if (!allowClick || dragMoved) return;
 
       // Click anywhere on Envelope screen -> open Holographic Starlight Check-in Card (星河签收卡)!
       if (state.waitingForEnvelope) {
@@ -4590,22 +4717,33 @@
           state.fireworkOrigin = { x: (state.grabPos.x || W * 0.5) / W, y: (state.grabPos.y || H * 0.46) / H };
           state.fireworkStart = state.time;
           state.grabbedIdx = -1;
-          playWebTone(89, 0.11, 2.0, true); playWebTone(84, 0.09, 1.8, true);
+          playWebTone(89, 0.24, 1.8, true); playWebTone(84, 0.20, 1.6, true);
           return;
         }
         let bestIdx = -1, bestDist = isMobile ? 120 : 105;
         const wordLimit = isMobile ? Math.min(GALAXY_WORDS.length, 56) : GALAXY_WORDS.length;
-    for (let i = 0; i < wordLimit; i++) {
+        for (let i = 0; i < wordLimit; i++) {
           const d = Math.hypot(x - GALAXY_WORDS[i].sx, y - GALAXY_WORDS[i].sy);
           if (d < bestDist) { bestDist = d; bestIdx = i; }
         }
         if (bestIdx >= 0) {
           state.grabbedIdx = bestIdx;
-          state.grabPos = { x: clamp(x, W * 0.25, W * 0.75), y: clamp(y, H * 0.28, H * 0.66) };
-          playWebTone(81, 0.09, 1.6, true);
+          state.grabPos = { x: isPortrait ? W * 0.5 : clamp(x, W * 0.25, W * 0.75), y: clamp(y, H * 0.28, H * 0.66) };
+          playWebTone(81, 0.22, 1.6, true);
         }
       }
-    });
+    };
+
+    window.addEventListener('pointerup', (e) => endPointer(e, true));
+    window.addEventListener('pointercancel', (e) => endPointer(e, false));
+
+    // PC Mouse Wheel / Trackpad Smooth Zoom In & Out!
+    canvas.addEventListener('wheel', (e) => {
+      if (!isGalaxyVisible()) return;
+      e.preventDefault();
+      const factor = Math.exp(-e.deltaY * 0.0014);
+      setTargetZoom(state.targetZoom * factor);
+    }, { passive: false });
 
     window.addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
@@ -4659,6 +4797,8 @@
       startLiveMusic();
       state.waitingForEnvelope = false; state.autoPlay = true; state.time = 0; state.paused = false;
       state.gathered = false; state.grabbedIdx = -1;
+      state.targetZoom = 1; state.targetUserRotY = 0; state.targetUserRotX = 0;
+      updateZoomLabel();
       hideDockForReplay();
       syncUIState();
     });
