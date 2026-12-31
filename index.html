@@ -983,6 +983,7 @@
   const FONT_SCRIPT = '"Edwardian Script ITC", "French Script MT", "Snell Roundhand", "Brush Script MT", "Segoe Script", Georgia, cursive';
   const FONT_SYMBOL = '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", "Segoe UI Symbol", "PingFang SC", "Microsoft YaHei UI", sans-serif';
 
+  let appReady = false;
   // Eagerly decode ALL 25 inline base64 handwritten font slices before first Canvas frame!
   window.__fontsReadyPromise = (async () => {
     try {
@@ -994,10 +995,12 @@
         await Promise.all(tasks);
         await document.fonts.ready;
       }
-      if (typeof wordSpriteCache !== 'undefined') wordSpriteCache.clear();
-      if (typeof heroWordSpriteCache !== 'undefined') heroWordSpriteCache.clear();
-      drawBufKey = '';
-      if (typeof buildPrewarmQueue === 'function') buildPrewarmQueue();
+      if (appReady) {
+        wordSpriteCache.clear();
+        heroWordSpriteCache.clear();
+        drawBufKey = '';
+        buildPrewarmQueue();
+      }
     } catch {}
   })();
 
@@ -1224,7 +1227,8 @@
 
   function resize(force = false) {
     let nextW, nextH, nextDPR;
-    if (RENDER_MODE) {
+    appReady = true;
+  if (RENDER_MODE) {
       nextW = 1920; nextH = 1080; nextDPR = 1;
     } else {
       nextW = Math.max(1, window.innerWidth || 390);
@@ -1235,7 +1239,7 @@
       // Ignore mobile soft-keyboard / address-bar micro resize jitter while modal is open or width unchanged!
       if (!force && W > 0 && H > 0 && mobileNow) {
         const dw = Math.abs(nextW - W), dh = Math.abs(nextH - H);
-        if (dw < 4 && (dh < 90 || (typeof state !== 'undefined' && state.checkinModalOpen))) return;
+        if (dw < 4 && (dh < 90 || (appReady && state.checkinModalOpen))) return;
       }
       if (!force && Math.abs(nextW - W) < 2 && Math.abs(nextH - H) < 2 && nextDPR === DPR) return;
     }
@@ -1257,7 +1261,7 @@
     heroWordSpriteCache.clear();
 
     // Immediately redraw synchronously after canvas.width reset so frame NEVER flashes blank!
-    if (typeof state !== 'undefined' && typeof renderInteractiveFrame === 'function' && !state.adminMode) {
+    if (appReady && !state.adminMode) {
       ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
       renderInteractiveFrame(0);
     }
@@ -1457,7 +1461,7 @@
     spriteThemeKey = state.theme;
     wordSpriteCache.clear();
     heroWordSpriteCache.clear();
-    if (typeof GALAXY_WORDS !== 'undefined' && GALAXY_WORDS.length) buildPrewarmQueue();
+    if (appReady && GALAXY_WORDS.length) buildPrewarmQueue();
     const th = THEMES[state.theme];
     const palette12 = Array.from({ length: 12 }, (_, i) => samplePalette(th.heartColors, i / 11));
     spriteBank = {
@@ -1591,7 +1595,8 @@
     const pillH = lines.length * lineH + padY * 2 - fontPx * 0.32;
     const cx = W * 0.5;
     let cy;
-    if (RENDER_MODE) {
+    appReady = true;
+  if (RENDER_MODE) {
       cy = H - 130 * S;
     } else if (state.dockOpen) {
       cy = isPortrait ? (H - 166) : (H - 114);
@@ -5704,6 +5709,7 @@
     dockOpen: state.dockOpen,
   });
 
+  appReady = true;
   if (RENDER_MODE) {
     window.__seekTo(0);
   } else {
