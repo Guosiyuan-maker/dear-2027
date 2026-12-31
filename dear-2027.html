@@ -1227,8 +1227,7 @@
 
   function resize(force = false) {
     let nextW, nextH, nextDPR;
-    appReady = true;
-  if (RENDER_MODE) {
+    if (RENDER_MODE) {
       nextW = 1920; nextH = 1080; nextDPR = 1;
     } else {
       nextW = Math.max(1, window.innerWidth || 390);
@@ -1595,8 +1594,7 @@
     const pillH = lines.length * lineH + padY * 2 - fontPx * 0.32;
     const cx = W * 0.5;
     let cy;
-    appReady = true;
-  if (RENDER_MODE) {
+    if (RENDER_MODE) {
       cy = H - 130 * S;
     } else if (state.dockOpen) {
       cy = isPortrait ? (H - 166) : (H - 114);
